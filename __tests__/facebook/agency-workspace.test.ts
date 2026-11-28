@@ -171,14 +171,14 @@ describe("sign-in with ALLOWED_EMAILS (item 15)", () => {
     });
   });
 
-  it("lets in an invited team member, by ADMIN or MEMBER role only", async () => {
+  it("lets in an invited team member or brand owner, by ADMIN, MEMBER or VIEWER role only", async () => {
     vi.stubEnv("ALLOWED_EMAILS", "owner@agency.test");
     prisma.workspaceInvitation.findFirst.mockResolvedValue(null);
     prisma.workspaceMember.findFirst.mockResolvedValue({ id: "m_team" });
     await expect(signIn("team@brand.test")).resolves.toBe(true);
     expect(prisma.workspaceMember.findFirst).toHaveBeenCalledWith({
       where: {
-        role: { in: ["ADMIN", "MEMBER"] },
+        role: { in: ["ADMIN", "MEMBER", "VIEWER"] },
         user: { email: { equals: "team@brand.test", mode: "insensitive" } },
       },
       select: { id: true },

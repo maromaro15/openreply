@@ -6,7 +6,7 @@
  * also let in when an owner or admin invited it:
  *
  *   - a pending invitation for it that has not expired, or
- *   - an ADMIN or MEMBER membership, which only an invitation creates.
+ *   - an ADMIN, MEMBER or VIEWER membership, which only an invitation creates.
  *
  * Owning a workspace does not count. Everyone who ever signed in owns one,
  * so counting it would let back in every account that existed before
@@ -26,7 +26,7 @@ export async function isInvitedToAWorkspace(email: string | null | undefined): P
 
   const membership = await prisma.workspaceMember.findFirst({
     where: {
-      role: { in: ["ADMIN", "MEMBER"] },
+      role: { in: ["ADMIN", "MEMBER", "VIEWER"] },
       user: { email: { equals: normalized, mode: "insensitive" } },
     },
     select: { id: true },
