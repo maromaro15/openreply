@@ -1,6 +1,7 @@
 import NextAuth, { type NextAuthConfig } from "next-auth";
 import Nodemailer from "next-auth/providers/nodemailer";
 import Resend from "next-auth/providers/resend";
+import Google from "next-auth/providers/google";
 import { PrismaAdapter } from "@auth/prisma-adapter";
 import { prisma } from "@/lib/db/client";
 import { ensureWorkspaceForUser, getWorkspaceMembership } from "@/lib/workspace";
@@ -22,6 +23,9 @@ const smtpServer = process.env.EMAIL_SERVER;
  */
 export const EMAIL_PROVIDER_ID = smtpServer ? "nodemailer" : "resend";
 
+/** "Continue with Google" shows once its OAuth keys are in the .env. */
+export const GOOGLE_SIGN_IN = Boolean(process.env.AUTH_GOOGLE_ID && process.env.AUTH_GOOGLE_SECRET);
+
 export const authConfig = {
   adapter: PrismaAdapter(prisma as unknown as AdapterPrismaClient),
   providers: [
@@ -31,11 +35,24 @@ export const authConfig = {
           apiKey: process.env.RESEND_API_KEY ?? "missing-resend-api-key",
           from: emailFrom,
         }),
+    ...(GOOGLE_SIGN_IN
+      ? [
+          Google({
+            clientId: process.env.AUTH_GOOGLE_ID,
+            clientSecret: process.env.AUTH_GOOGLE_SECRET,
+            // Joins the account the magic link made for the same address:
+            // signIn below only lets addresses Google has verified through.
+            allowDangerousEmailAccountLinking: true,
+          }),
+        ]
+      : []),
   ],
   callbacks: {
     // Runs before the magic link is sent, so a blocked address never receives
     // one, and again when the link is verified.
-    async signIn({ user }) {
+    async signIn({ user, account, profile }) {
+      // An address Google has not verified could be anyone's.
+      if (account?.provider === "google" && profile?.email_verified !== true) return false;
       if (isEmailAllowedToSignIn(user?.email)) return true;
       // With ALLOWED_EMAILS set, people a workspace owner or admin invited
       // can still sign in, so brand teams need no .env change.
