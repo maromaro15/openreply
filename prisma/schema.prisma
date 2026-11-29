@@ -825,6 +825,11 @@ model BotSettings {
   /// Brand voice: a person's reply in the inbox is saved as a voice example on its own
   /// (false: the inbox only offers to save it).
   voiceAutoSave  Boolean      @default(false)
+  /// Change 4: a question the bot cannot answer goes to the brand's Telegram recipients
+  /// instead of a handoff. Off until the brand turns it on.
+  askOwnerEnabled Boolean     @default(false)
+  /// What the buyer is told while the owner's answer is awaited.
+  askOwnerMessage String      @default("نتأكد لك من عند المسؤول ونرد عليك هنا. وإذا عندك سؤال آخر راني معاك.")
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 
@@ -1022,6 +1027,9 @@ model Product {
   price       String?
   available   Boolean       @default(true)
   landingUrl  String?
+  /// The product's category, in the brand's words ("ديكور حيط"): saved answers are kept per category.
+  /// Empty on older cards: the description's "الفئة:" line is read instead (lib/questions/saved.ts).
+  category    String?
   /// Free text about the product, in the brand's words.
   description String?
   /// How to install or use it.
@@ -1282,6 +1290,96 @@ model VoiceCorrection {
   updatedAt       DateTime    @updatedAt
 
   workspace Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, isActive])
+}
+
+// ─── Buyers' questions answered by the brand owner on Telegram (change 4) ───
+// Like the catalog tables, these hold a plain workspaceId, with no relation to Workspace.
+
+/// A buyer's question the bot could not answer, sent to the brand's Telegram recipients.
+model OwnerQuestion {
+  id               String    @id @default(cuid())
+  workspaceId      String
+  /// The product it is about; null for a question about the shop itself.
+  productId        String?
+  /// As the Telegram message showed them when it was asked.
+  productName      String?
+  /// The colour's code and name.
+  colour           String?
+  category         String?
+  /// The question in one short line.
+  question         String
+  /// OPEN | ANSWERED | HANDED_OFF (nobody answered in time: the waiting conversations went to a person).
+  status           String    @default("OPEN")
+  answer           String?
+  /// The Telegram chat that answered first, and the person's name there.
+  answeredByChatId String?
+  answeredByName   String?
+  answeredAt       DateTime?
+  /// The one reminder, once it went out.
+  remindedAt       DateTime?
+  /// "<conversationId>:<triggerMid>": a retried bot job never asks the same question twice.
+  dedupeKey        String    @unique
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  waiters  OwnerQuestionWaiter[]
+  messages OwnerQuestionMessage[]
+
+  @@index([workspaceId, status])
+}
+
+/// A conversation waiting for a question's answer: the buyer who asked first, and each one who asked the same since.
+model OwnerQuestionWaiter {
+  id             String    @id @default(cuid())
+  questionId     String
+  conversationId String
+  /// The buyer's words as written, quoted back with the answer.
+  buyerText      String
+  /// PENDING until the answer's send is claimed; then SENT, UNCONFIRMED, FAILED, or SKIPPED
+  /// (the 24-hour window closed, or a person has the conversation).
+  delivery       String    @default("PENDING")
+  /// The buyer asked again while waiting and was told, once, that the answer is still awaited.
+  toldWaitingAt  DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  question OwnerQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@unique([questionId, conversationId])
+  @@index([conversationId])
+}
+
+/// A Telegram message that carried a question to one recipient: a Reply to it is the answer.
+model OwnerQuestionMessage {
+  id          String   @id @default(cuid())
+  workspaceId String
+  questionId  String
+  chatId      String
+  messageId   Int
+  createdAt   DateTime @default(now())
+
+  question OwnerQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, chatId, messageId])
+  @@index([questionId])
+}
+
+/// An answer the brand owner gave on Telegram, kept for the next buyers: for a category's
+/// products, for one product, or (neither) for the whole brand.
+model SavedAnswer {
+  id          String   @id @default(cuid())
+  workspaceId String
+  category    String?
+  productId   String?
+  question    String
+  answer      String
+  isActive    Boolean  @default(true)
+  /// The OwnerQuestion it came from.
+  questionId  String?  @unique
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 
   @@index([workspaceId, isActive])
 }

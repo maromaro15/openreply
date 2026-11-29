@@ -57,6 +57,14 @@ const NEW_TABLES = [
   "TelegramCursor",
   // The catalog link.
   "CatalogLink",
+  // Brand voice.
+  "VoiceCorrection",
+  "VoiceExample",
+  // Change 4: buyers' questions answered by the brand owner on Telegram.
+  "OwnerQuestion",
+  "OwnerQuestionMessage",
+  "OwnerQuestionWaiter",
+  "SavedAnswer",
 ].sort();
 
 function readMigration(name: string): string {
@@ -176,7 +184,14 @@ describe.skipIf(!databaseUrl)("Facebook schema on PostgreSQL", () => {
 
   it("leaves every existing table, column, index, constraint and enum as it was", () => {
     expect(before.tables.length).toBeGreaterThan(10);
-    expect(after).toEqual(before);
+    // The one approved addition to an old type: the read-only brand owner
+    // (20261130100000_workspace_viewer_role, allowed in migration-safety.test.ts).
+    const isViewer = (row: unknown) => {
+      const { typname, enumlabel } = row as { typname: string; enumlabel: string };
+      return typname === "WorkspaceRole" && enumlabel === "VIEWER";
+    };
+    expect(after.enums.filter(isViewer)).toHaveLength(1);
+    expect({ ...after, enums: after.enums.filter((row) => !isViewer(row)) }).toEqual(before);
   });
 
   it("adds exactly the new tables", async () => {
