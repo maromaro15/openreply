@@ -193,7 +193,7 @@ const DISCOUNT_WORDS = words([
   "خصم(?:ات|ه)?", "خصومات", "برومو(?:سيون|شن|ات|هات)?", "[سص]ولد(?:ات)?", "ريميز", "اوفر(?:ات)?",
   "(?:عرض|عروض) (?:ال)?(?:خاص(?:ه)?|ترويجي(?:ه)?|حصري(?:ه)?)",
   "(?:اسعار|سعر|ثمن|سومه) (?:ال)?(?:خاص(?:ه)?|مخف[ضظ](?:ه)?|ترويجي(?:ه)?)",
-  "نص (?:ال)?(?:ثمن|سعر|سومه|تمن|سوم)", "ن?نقص(?:لك|ولك|ليك|وليك|لكم|ولكم)", "نخف[ضظ](?:لك|ولك|ليك|وليك|لكم|ولكم)",
+  "نص (?:ال)?(?:ثمن|سعر|سومه|تمن|سوم)", "نخف[ضظ](?:لك|ولك|ليك|وليك|لكم|ولكم)",
   "promos?", "promotions?", "promotionnel(?:le)?s?", "rabais", "ristournes?", "discounts?", "discounted",
   "soldes", "en solde", "soldees?", "destockage", "liquidation", "black friday",
   "prix (?:special|speciaux|promo|promotionnels?|reduits?|casses?|barres?|sacrifies?|exceptionnels?)",
@@ -226,6 +226,9 @@ const BODY_WORDS = [
 const NOT_A_PRICE_CUT = new RegExp(`^\\s+(?:des|du|de la|de l'|de|d'|of|in)\\s*(?:${BODY_WORDS})(?![\\p{L}])`, "u");
 const NOT_A_PRICE_CUT_BEFORE = /(?:wrinkle|weight|noise|fat|pain|stress)\s+$/;
 const NOT_A_PRICE_CUT_AR = /^\s+(?:(?:في|من)\s+)?(?:ال)?(?:وزن|كرش|دهون|شحوم|سكر|ضغط|كولسترول|كوليسترول|ضوضاء|صوت|تجاعيد)/;
+/** "نقصلك" lowers a price; "نقصّولك قد ما تحب" cuts a roll to the length the customer wants (the same letters). */
+const LOWER_FOR_YOU = words(["ن?نقص(?:لك|ولك|ليك|وليك|لكم|ولكم)"]);
+const CUT_TO_MEASURE = /^\s+(?:عل[ىي]\s+)?قد\s+ما\s+(?:تحب|تحبو|تحبي|تبغي|تبغو|تحتاج|تحتاجو|يلزمك|يلزمكم)(?!\p{L})/u;
 
 // ── Free delivery ──
 
@@ -458,6 +461,7 @@ const REFUND_FR = words(["rembourse(?:e|s|es|ment|ments|r|rons|z)?", "rembourson
 
 const WORD_RULES: WordRule[] = [
   { kind: "discount", re: DISCOUNT_WORDS },
+  { kind: "discount", re: LOWER_FOR_YOU, unless: ({ after }) => CUT_TO_MEASURE.test(after) },
   { kind: "discount", re: PERCENT_OFF },
   { kind: "discount", re: words(["تخفي[ضظ](?:ات|ه)?"]), unless: ({ after }) => NOT_A_PRICE_CUT_AR.test(after) },
   { kind: "discount", re: words(["remises?"]), unless: ({ after }) => NOT_A_REBATE.test(after) },

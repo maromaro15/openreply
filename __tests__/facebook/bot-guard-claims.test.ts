@@ -413,6 +413,11 @@ describe("what the shop allows", () => {
 });
 
 describe("no false alarm", () => {
+  it("cutting a roll to the customer's length is no discount, lowering a price still is", () => {
+    expectNone(["نبيعوه بالمتر، نقصّولك قد ما تحب، والعرض 1.20 متر", "ونقصولك على قد ما تحتاج"]);
+    expectKind("discount", ["نقصّولك قد ما نقدر", "نقصولك في السومة", "نقصلك شوية"]);
+  });
+
   it.each([
     // Prices, stock and delivery as the shop wrote them, in Darija
     "مرحبا بيك خويا، السعر 4500 دج والتوصيل 400 دج للعاصمة",

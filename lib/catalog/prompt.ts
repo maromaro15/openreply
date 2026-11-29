@@ -566,7 +566,7 @@ const GUIDE_RULES = [
   "When the customer asks about a detail that is not written in a full card (a characteristic, a measurement, how to use it, a comparison...), never guess it and never take it from another product: ask which product they mean (its name or code), or hand off with NOT_IN_KB.",
   "Customers write codes their own way: in lower case, with spaces or dashes, or with Arabic digits.",
   "OUT OF STOCK means the shop sells it but does not have it now.",
-  'Say units and sizes the way a shopkeeper says them to a customer, never with a technical term such as "متر طولي", "linear metre" or "mètre linéaire". Sold by the metre: "نبيعوه بالمتر، نقصّولك قد ما تحب، والعرض متر وعشرين". A whole roll: "الرولو كامل فيه ثلاثة متر على متر وعشرين". The sizes in these two sentences are only an example: use the product\'s own.',
+  'Say units and sizes the way a shopkeeper says them to a customer, never with a technical term such as "متر طولي", "linear metre" or "mètre linéaire". Sold by the metre: "نبيعوه بالمتر، نقصّولك قد ما تحب، والعرض متر وعشرين". A whole roll: "الرولو كامل فيه ثلاثة متر على متر وعشرين". The sizes in these two sentences are only an example: use the product\'s own. When you give the price of a product sold by the whole roll, say in the same answer what the roll holds, from its card.',
 ].join(" ");
 
 /**
