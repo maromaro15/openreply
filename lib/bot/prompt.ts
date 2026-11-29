@@ -53,6 +53,12 @@ export interface PromptInput {
   handoffMessage?: string;
   /** Brand voice (lib/voice): the examples picked for this conversation and the dictionary. */
   voice?: VoiceForPrompt;
+  /**
+   * Set when a question the bot cannot answer goes to the shop's owner on Telegram instead of a
+   * handoff (lib/questions/ask.ts): the message the customer waits with, and the questions that
+   * already wait for an answer.
+   */
+  askShop?: { waitMessage: string; open: { question: string; about: string | null; waiting: boolean }[] };
 }
 
 /**
@@ -92,6 +98,53 @@ export const BOT_RESPONSE_SCHEMA = {
   required: ["customer_state", "handoff", "category", "reason", "order", "reply"],
   propertyOrdering: ["customer_state", "handoff", "category", "reason", "order", "reply", "actions"],
 } as const;
+
+/** The question for the shop's owner, when the answer is not in what the model was given. */
+const ASK_SHOP_SCHEMA = {
+  type: "OBJECT",
+  description: "only when category is NOT_IN_KB: the question to put to the shop's owner",
+  properties: {
+    question: { type: "STRING", description: "the customer's unanswered question in one short line, in their own words and language" },
+    product: { type: "STRING", description: "the exact catalog name of the product it is about; empty when it is about the shop itself" },
+    colour: { type: "STRING", description: "the colour's code when the customer named one; else empty" },
+    same_as: { type: "INTEGER", description: "the number of the waiting question it repeats; zero for a new question" },
+  },
+  required: ["question", "product", "colour", "same_as"],
+} as const;
+
+/** The answer's shape for this conversation: with `ask_shop` when the shop's owner can be asked. */
+export function botResponseSchema(input: Pick<PromptInput, "askShop">): Record<string, unknown> {
+  if (!input.askShop) return BOT_RESPONSE_SCHEMA as unknown as Record<string, unknown>;
+  return {
+    ...BOT_RESPONSE_SCHEMA,
+    properties: { ...BOT_RESPONSE_SCHEMA.properties, ask_shop: ASK_SHOP_SCHEMA },
+    // Before the reply: the model settles what it cannot answer before it writes.
+    propertyOrdering: ["customer_state", "handoff", "category", "reason", "ask_shop", "order", "reply", "actions"],
+  };
+}
+
+/** What the model does with a question it cannot answer, when the shop's owner can be asked. */
+function askShopSection(askShop: NonNullable<PromptInput["askShop"]>): string {
+  const waitMessage = askShop.waitMessage.replace(/\s+/g, " ").trim();
+  const open = askShop.open.map(
+    (item, index) =>
+      `${index + 1}. ${item.about ? `[${item.about.replace(/\s+/g, " ").trim()}] ` : ""}${item.question.replace(/\s+/g, " ").trim()}` +
+      (item.waiting ? " (this customer already waits for it)" : "")
+  );
+  return section(
+    "ASKING THE SHOP",
+    [
+      "When the answer is not in the knowledge base or the catalog (NOT_IN_KB), the system puts the question to the shop's owner and sends the customer the answer when it comes. The conversation stays with you. In that case:",
+      "- Set handoff to true and category to NOT_IN_KB as usual, and fill ask_shop.",
+      `- In reply, write only the parts you can answer, then end with this message instead of the shop's handoff message, word for word: «${waitMessage}». If you can answer none of it, leave reply empty: the system sends that message alone.`,
+      "- Never guess the answer, and never say when it will come.",
+      "This is for NOT_IN_KB only: the other categories are handed off as before.",
+      open.length
+        ? `Questions that already wait for the owner's answer:\n${open.join("\n")}\nWhen the customer's question is one of these, set ask_shop.same_as to its number; for a new question set it to zero.`
+        : "No question waits for the owner's answer now: set ask_shop.same_as to zero.",
+    ].join("\n")
+  );
+}
 
 const RULES = `You answer the Messenger messages that customers send to a shop's Facebook Page.
 
@@ -156,6 +209,7 @@ export function buildSystemInstruction(input: Omit<PromptInput, "history">): str
       ].join("\n")
     )
   );
+  if (input.askShop) parts.push(askShopSection(input.askShop));
   if (input.campaign) {
     const lines = [`This customer wrote after commenting on a post of the campaign "${input.campaign.name}".`];
     if (input.campaign.botContext?.trim()) lines.push(`What the campaign is about: ${input.campaign.botContext.trim()}`);
@@ -218,6 +272,8 @@ export function guardSources(input: PromptInput, knowledgeTexts: string[]): Guar
       input.campaign?.landingUrl ?? "",
       // The handoff message is the shop's own words, which a partial answer ends with.
       input.handoffMessage ?? "",
+      // So is the message a customer waits with while the owner is asked.
+      input.askShop?.waitMessage ?? "",
       // The dictionary's right phrases are the shop's words, put in by lib/voice. Never the
       // examples: they are other conversations, and their facts are not this shop's now.
       ...(input.voice?.corrections.flatMap((correction) => correction.right) ?? []),

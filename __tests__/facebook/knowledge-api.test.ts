@@ -15,6 +15,8 @@ const db = vi.hoisted(() => ({
   facebookPage: { findMany: vi.fn() },
   product: { findMany: vi.fn() },
   productAttribute: { findMany: vi.fn() },
+  // The owner's saved answers (change 4): none, unless a test says so.
+  savedAnswer: { findMany: vi.fn() },
 }));
 const ai = vi.hoisted(() => ({ generateJson: vi.fn() }));
 
@@ -84,6 +86,7 @@ beforeEach(() => {
   db.facebookPage.findMany.mockResolvedValue([{ id: "fp_1", name: "Lina Outlet", status: "ACTIVE", botEnabled: true }]);
   db.product.findMany.mockResolvedValue([]);
   db.productAttribute.findMany.mockResolvedValue([]);
+  db.savedAnswer.findMany.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -118,7 +121,7 @@ describe("/api/bot/settings", () => {
       })
     );
     expect(response.status).toBe(200);
-    // Left out: the defaults (the busy message, 3 messages in a row).
+    // Left out: the defaults (the busy message, 3 messages in a row, asking the owner off).
     const saved = {
       enabled: true,
       businessName: "Maison Lina",
@@ -127,6 +130,8 @@ describe("/api/bot/settings", () => {
       busyMessage: "الفريق مشغول ضرك، نتصلو بيك من بعد",
       resumeAfterMinutes: 45,
       resumeAfterMessages: 3,
+      askOwnerEnabled: false,
+      askOwnerMessage: "نتأكد لك من عند المسؤول ونرد عليك هنا. وإذا عندك سؤال آخر راني معاك.",
     };
     expect(db.botSettings.upsert).toHaveBeenCalledWith({
       where: { workspaceId: "ws_a" },

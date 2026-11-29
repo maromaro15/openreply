@@ -33,6 +33,8 @@ export interface CatalogProduct {
   price: string | null;
   available: boolean;
   landingUrl: string | null;
+  /** The category saved answers are kept under (lib/questions/saved.ts); not shown on the card. */
+  category?: string | null;
   description: string | null;
   howToUse: string | null;
   attributes: Record<string, string | number | boolean>;

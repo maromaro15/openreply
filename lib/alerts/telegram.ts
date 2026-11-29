@@ -270,7 +270,15 @@ export async function telegramGetMe(
  */
 export async function telegramSendMessage(
   token: string,
-  message: { chatId: string; html: string; button?: { text: string; url: string } | null },
+  message: {
+    chatId: string;
+    html: string;
+    button?: { text: string; url: string } | null;
+    /** Buttons that come back as a callback_query carrying `data` (64 bytes at most), one per row. */
+    choices?: { text: string; data: string }[];
+    /** Shown as a reply to this message of the chat; sent anyway when that message is gone. */
+    replyTo?: number;
+  },
   options?: TelegramOptions
 ): Promise<{ messageId: number }> {
   const body: Record<string, unknown> = {
@@ -282,10 +290,39 @@ export async function telegramSendMessage(
   const button = message.button;
   if (button && nonEmpty(button.text) && isTelegramButtonUrl(button.url)) {
     body.reply_markup = { inline_keyboard: [[{ text: button.text, url: button.url }]] };
+  } else if (message.choices?.length) {
+    body.reply_markup = { inline_keyboard: message.choices.map((choice) => [{ text: choice.text, callback_data: choice.data }]) };
   }
+  if (message.replyTo) body.reply_parameters = { message_id: message.replyTo, allow_sending_without_reply: true };
   const sent = asRecord(await callApi(token, "sendMessage", body, options));
   // ok:true means the message went out: a missing ID must not turn into a resend.
   return { messageId: typeof sent?.message_id === "number" ? sent.message_id : 0 };
+}
+
+/** Stops the spinner on a pressed button, with a short notice when `text` is given. */
+export async function telegramAnswerCallback(token: string, callbackId: string, text?: string, options?: TelegramOptions): Promise<void> {
+  await callApi(token, "answerCallbackQuery", { callback_query_id: callbackId, ...(text ? { text: text.slice(0, 200) } : {}) }, options);
+}
+
+/** Replaces a message's text and takes its buttons away. */
+export async function telegramEditMessage(
+  token: string,
+  message: { chatId: string; messageId: number; html: string },
+  options?: TelegramOptions
+): Promise<void> {
+  await callApi(
+    token,
+    "editMessageText",
+    {
+      chat_id: message.chatId,
+      message_id: message.messageId,
+      text: message.html,
+      parse_mode: "HTML",
+      link_preview_options: { is_disabled: true },
+      reply_markup: { inline_keyboard: [] },
+    },
+    options
+  );
 }
 
 // ─── Updates and chat discovery ─────────────────────────────────────────────
@@ -314,12 +351,29 @@ export interface TelegramIncomingMessage {
   fromUsername: string | null;
   voice: TelegramAudioFile | null;
   audio: TelegramAudioFile | null;
+  /** The person who wrote it, as Telegram names them. */
+  fromName?: string | null;
+  /** The message this one replies to, and that message's text. */
+  replyToMessageId?: number | null;
+  replyToText?: string | null;
+}
+
+/** A pressed button of one of the bot's own messages. */
+export interface TelegramCallback {
+  id: string;
+  data: string;
+  /** The bot's message that carries the button. */
+  messageId: number;
+  fromName: string | null;
+  /** The text of the message the bot's message replied to. */
+  repliedText: string | null;
 }
 
 export interface TelegramUpdate {
   updateId: number;
   chat: TelegramChat | null;
   message: TelegramIncomingMessage | null;
+  callback?: TelegramCallback | null;
 }
 
 const MESSAGE_FIELDS = ["message", "edited_message", "channel_post", "edited_channel_post"] as const;
@@ -349,8 +403,19 @@ function parseAudio(raw: unknown): TelegramAudioFile | null {
   };
 }
 
+function personName(raw: unknown): string | null {
+  const from = asRecord(raw);
+  const name = [from?.first_name, from?.last_name].map(nonEmpty).filter(Boolean).join(" ");
+  return name || nonEmpty(from?.username);
+}
+
 function parseMessage(message: Record<string, unknown>): TelegramIncomingMessage {
+  const repliedTo = asRecord(message.reply_to_message);
   return {
+    fromName: personName(message.from),
+    ...(typeof repliedTo?.message_id === "number"
+      ? { replyToMessageId: repliedTo.message_id, replyToText: typeof repliedTo.text === "string" ? repliedTo.text : null }
+      : {}),
     messageId: typeof message.message_id === "number" ? message.message_id : 0,
     date: typeof message.date === "number" ? message.date : 0,
     text: typeof message.text === "string" ? message.text : null,
@@ -366,11 +431,26 @@ function parseUpdate(raw: unknown): TelegramUpdate | null {
   const message = MESSAGE_FIELDS.map((field) => asRecord(update[field])).find((found) => found !== null) ?? null;
   // The bot added to a group: the only trace of a group where nobody wrote yet.
   const member = asRecord(update.my_chat_member);
+  // A pressed button: the chat is the one of the bot's message that carries it.
+  const pressed = asRecord(update.callback_query);
+  const carrier = asRecord(pressed?.message);
+  const callbackId = nonEmpty(pressed?.id);
   // Other kinds keep their ID with no chat, so the caller's offset still moves past them.
   return {
     updateId: update.update_id,
-    chat: parseChat(message?.chat ?? member?.chat),
+    chat: parseChat(message?.chat ?? member?.chat ?? carrier?.chat),
     message: message ? parseMessage(message) : null,
+    ...(pressed && callbackId
+      ? {
+          callback: {
+            id: callbackId,
+            data: typeof pressed.data === "string" ? pressed.data : "",
+            messageId: typeof carrier?.message_id === "number" ? carrier.message_id : 0,
+            fromName: personName(pressed.from),
+            repliedText: nonEmpty(asRecord(carrier?.reply_to_message)?.text),
+          },
+        }
+      : {}),
   };
 }
 

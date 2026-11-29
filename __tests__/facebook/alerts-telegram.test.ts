@@ -487,7 +487,7 @@ const RAW_UPDATES = [
       text: "/start again",
     },
   },
-  { update_id: 505, callback_query: { id: "q1", from: aminaUser, data: "x" } },
+  { update_id: 505, inline_query: { id: "q1", from: aminaUser, query: "x" } },
   {
     update_id: 506,
     message: {
@@ -498,6 +498,26 @@ const RAW_UPDATES = [
       audio: { file_id: "CQACAgQAAxkBAAIBf3", file_unique_id: "AgADyy", duration: 95, mime_type: "audio/mpeg" },
     },
   },
+  {
+    update_id: 507,
+    message: {
+      message_id: 41,
+      from: aminaUser,
+      chat: aminaChat,
+      date: 1764000600,
+      text: "إيه يتغسل",
+      reply_to_message: { message_id: 40, chat: aminaChat, date: 1764000550, text: "سؤال من زبون" },
+    },
+  },
+  {
+    update_id: 508,
+    callback_query: {
+      id: "cb1",
+      from: aminaUser,
+      data: "oq:n:abc",
+      message: { message_id: 42, chat: aminaChat, date: 1764000700, text: "على أي سؤال؟", reply_to_message: { message_id: 41, text: "إيه يتغسل" } },
+    },
+  },
   { not_an_update: true },
 ];
 
@@ -506,6 +526,7 @@ const message = (fields: Partial<NonNullable<TelegramUpdate["message"]>>) => ({
   date: 1764000000,
   text: null,
   fromUsername: "amina_b",
+  fromName: "Amina",
   voice: null,
   audio: null,
   ...fields,
@@ -529,7 +550,7 @@ describe("telegramGetUpdates", () => {
       {
         updateId: 503,
         chat: brandNews,
-        message: message({ messageId: 9, date: 1764000300, text: "New collection", fromUsername: null }),
+        message: message({ messageId: 9, date: 1764000300, text: "New collection", fromUsername: null, fromName: null }),
       },
       { updateId: 504, chat: amina, message: message({ text: "/start again" }) },
       // Kept with no chat, so the caller's offset moves past it.
@@ -542,6 +563,19 @@ describe("telegramGetUpdates", () => {
           date: 1764000500,
           audio: { fileId: "CQACAgQAAxkBAAIBf3", durationSeconds: 95, mimeType: "audio/mpeg", fileSize: null },
         }),
+      },
+      // A Reply carries the message it answers: how an owner's answer finds its question.
+      {
+        updateId: 507,
+        chat: amina,
+        message: message({ messageId: 41, date: 1764000600, text: "إيه يتغسل", replyToMessageId: 40, replyToText: "سؤال من زبون" }),
+      },
+      // A pressed button: the chat of the bot's message, and the text that message replied to.
+      {
+        updateId: 508,
+        chat: amina,
+        message: null,
+        callback: { id: "cb1", data: "oq:n:abc", messageId: 42, fromName: "Amina", repliedText: "إيه يتغسل" },
       },
     ]);
   });

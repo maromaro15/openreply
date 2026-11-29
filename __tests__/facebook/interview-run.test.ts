@@ -18,6 +18,8 @@ const db = vi.hoisted(() => ({
   telegramChatSeen: { upsert: vi.fn(), findMany: vi.fn(), findUnique: vi.fn() },
   alertRecipient: { findFirst: vi.fn(), findMany: vi.fn() },
   alertSettings: { findUnique: vi.fn() },
+  // The poller also reads the bots of brands with a buyer's question waiting: none here.
+  ownerQuestion: { findMany: vi.fn(async () => []), count: vi.fn(async () => 0) },
   $transaction: vi.fn(),
 }));
 const telegram = vi.hoisted(() => ({
@@ -613,7 +615,7 @@ describe("startTelegramPolling", () => {
     expect(handle.mock.calls.map((call) => (call as unknown[])[2] as TelegramUpdate).map((u) => u.updateId)).toEqual([7, 8]);
     expect((handle.mock.calls[0] as unknown[])[3]).toEqual({ cursor: { botId: "123456789", offset: BigInt(8) }, lastAttempt: false });
     expect(db.telegramCursor.upsert.mock.calls.map(([args]) => args.update.offset)).toEqual([BigInt(8), BigInt(9)]);
-    expect(getUpdates.mock.calls[0][1]).toMatchObject({ offset: undefined, timeoutSeconds: 0, allowedUpdates: ["message", "channel_post", "my_chat_member"] });
+    expect(getUpdates.mock.calls[0][1]).toMatchObject({ offset: undefined, timeoutSeconds: 0, allowedUpdates: ["message", "channel_post", "my_chat_member", "callback_query"] });
     expect(getUpdates.mock.calls[1][1].offset).toBe(9);
     expect(db.telegramChatSeen.upsert).toHaveBeenCalled();
     // The lock is released on stop.

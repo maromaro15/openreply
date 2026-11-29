@@ -10,7 +10,7 @@ import { GeminiError, generateJson, type GenerateOptions } from "@/lib/ai/gemini
 import { decide, readCustomer, SYSTEM_REASONS, type BotDecision } from "./classify";
 import { knowledgeTexts } from "./knowledge";
 import type { CustomerStateValue } from "./persona";
-import { BOT_RESPONSE_SCHEMA, buildBotRequest, guardSources, type PromptInput } from "./prompt";
+import { botResponseSchema, buildBotRequest, guardSources, type PromptInput } from "./prompt";
 import { applyCorrections } from "@/lib/voice/select";
 
 /** The model's JSON with the brand's dictionary applied to its reply, before the guard reads it. */
@@ -67,7 +67,7 @@ export async function answerCustomer(
     model: getGeminiChatModel(),
     systemInstruction: request.systemInstruction,
     contents: request.contents,
-    responseSchema: BOT_RESPONSE_SCHEMA as unknown as Record<string, unknown>,
+    responseSchema: botResponseSchema(input),
   };
 
   const sources = guardSources(input, knowledgeTexts(input.knowledge));

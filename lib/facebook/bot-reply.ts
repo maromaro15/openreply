@@ -13,6 +13,10 @@
  * answers, so a retried or duplicated job can never reply twice. Anything
  * the bot cannot answer safely is handed to a person: the handoff message
  * goes out once and the team is alerted.
+ *
+ * One exception, when the brand turned it on: an answer that is simply not
+ * in the knowledge base is asked to the brand owner on Telegram, and the
+ * conversation stays with the bot (lib/questions/ask.ts).
  */
 import type { Job } from "bullmq";
 import { Prisma, type FacebookConversation, type FacebookMessage, type FacebookPage } from "@/app/generated/prisma/client";
@@ -43,6 +47,7 @@ import { isUniqueViolation, messagePreview, touchLastMessage } from "./conversat
 import { messageMetadata } from "./echoes";
 import { FacebookApiError, sendMessage } from "./graph";
 import { handOffConversation } from "./handoff";
+import { askOwner, askOwnerSetup, openQuestions } from "@/lib/questions/ask";
 import { pageToken } from "./pages";
 import { botReplyJobId, FB_BOT_REPLY_JOB, getFacebookQueue, type FacebookBotReplyJob } from "./queue";
 import { isBotWindowOpen } from "./window";
@@ -67,6 +72,10 @@ export type BotReplyOutcome =
   | "sticker_only"
   | "waiting_transcript"
   | "replied"
+  /** The brand owner was asked on Telegram; the customer was told to wait. */
+  | "asked_owner"
+  /** The customer asked again what the owner has not answered yet, and was already told so. */
+  | "waiting_owner"
   | "order_ready"
   | "handed_off"
   | "unconfirmed"
@@ -186,7 +195,8 @@ function orderReadyHandoffOf(settings: BotSettingsView) {
  */
 async function sendClaimed(
   conversation: Conversation,
-  triggerMid: string,
+  /** null: a message the bot sends on its own, whose caller holds its own claim. */
+  triggerMid: string | null,
   text: string,
   codes: string[] = []
 ): Promise<{ status: "sent" } | { status: "duplicate" } | { status: "error"; error: FacebookApiError; rowId: string }> {
@@ -233,6 +243,29 @@ async function sendClaimed(
       error instanceof FacebookApiError ? error : new FacebookApiError(errorText(error), "ambiguous");
     return { status: "error", error: fbError, rowId: row.id };
   }
+}
+
+/**
+ * A message the bot sends outside its turn (the owner's answer to a waiting
+ * buyer, the handoff message when nobody answered): there is no trigger to
+ * claim, so the caller makes sure it is sent once. "retry": nothing left,
+ * and it may be tried again.
+ */
+export async function sendBotNotice(
+  conversation: Conversation,
+  text: string,
+  codes: string[] = []
+): Promise<"sent" | "unconfirmed" | "retry" | "failed"> {
+  const sent = await sendClaimed(conversation, null, text, codes);
+  if (sent.status === "sent") return "sent";
+  if (sent.status === "duplicate") return "failed";
+  if (sent.error.kind === "unreachable" || sent.error.kind === "rate_limit") {
+    await prisma.facebookMessage.deleteMany({ where: { id: sent.rowId, sendStatus: "PENDING" } });
+    return "retry";
+  }
+  await settle(sent.rowId, sent.error);
+  if (sent.error.kind === "token_invalid") await markTokenInvalid(conversation.page, sent.error);
+  return sent.error.kind === "ambiguous" ? "unconfirmed" : "failed";
 }
 
 /** Record a send that did not go through. SENT, set by an echo, stays. */
@@ -288,6 +321,31 @@ async function handOff(
     if (sent.error.kind === "token_invalid") await markTokenInvalid(conversation.page, sent.error);
   }
   return "handed_off";
+}
+
+/**
+ * The same handoff outside a bot turn: nobody answered a waiting buyer's
+ * question in time (lib/questions/jobs.ts). The conversation goes to a
+ * person, the team is alerted, and the customer gets the handoff message if
+ * the 24-hour window is still open. False when a person already has it.
+ */
+export async function handOffLater(
+  conversationId: string,
+  handoff: { category: "NOT_IN_KB"; reason: string }
+): Promise<boolean> {
+  // As it was with the bot: which message the customer gets depends on it.
+  const conversation = await prisma.facebookConversation.findUnique({ where: { id: conversationId }, include: { page: true } });
+  if (!conversation) return false;
+  const done = await handOffConversation(conversationId, handoff);
+  if (!done) return false;
+  await enqueueHandoffAlerts(done.eventId).catch((error) => {
+    console.error(`[Facebook bot] Alerts for ${done.eventId} not queued:`, error instanceof Error ? error.message : error);
+  });
+  const { page } = conversation;
+  if (page.status !== "ACTIVE" || !page.accessToken || !isBotWindowOpen(conversation.lastInboundAt)) return true;
+  // The conversation is with a person and they are alerted: a failed send is not tried again.
+  await sendBotNotice(conversation, handoffMessageFor(conversation, await getBotSettings(conversation.workspaceId)));
+  return true;
 }
 
 /**
@@ -427,6 +485,9 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
   );
 
   const codes = catalog.products.flatMap((product) => [product.code ?? "", ...product.variants.map((variant) => variant.code)]);
+  // Asking the brand owner on Telegram, when the brand turned it on and has someone to ask.
+  const ask = await askOwnerSetup(conversation.workspaceId, settings);
+  const open = ask ? await openQuestions(conversation.workspaceId, conversationId, cards) : [];
   const previousDraft = parseOrderDraft(conversation.orderDraft);
   const voice = await loadVoiceForBot(
     conversation.workspaceId,
@@ -436,7 +497,8 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
     businessName: settings.businessName,
     pageName: page.name,
     instructions: settings.instructions,
-    knowledge,
+    // With the owner's saved answers about the shop itself.
+    knowledge: [...knowledge, ...catalog.savedFaq],
     campaign: campaign
       ? { name: campaign.name, botContext: campaign.botContext, landingUrl: landingUrlFor(campaign) }
       : null,
@@ -447,6 +509,7 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
     order: { fields: settings.orderFields, draft: previousDraft },
     handoffMessage: handoffMessageFor(conversation, settings),
     voice,
+    ...(ask ? { askShop: { waitMessage: ask.waitMessage, open } } : {}),
   });
   if (answer.error) console.warn(`[Facebook bot] ${conversationId}: ${answer.error}`);
   // The customer wrote again while the model was thinking: that message's own
@@ -464,12 +527,37 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
   const orderReady = isOrderReady(settings, answer.customerState, draft);
   const orderReadyHandoff = orderReadyHandoffOf(settings);
 
+  // What goes to the customer: the model's reply, or, once the owner is asked, the waiting message.
+  let reply = answer.decision.kind === "reply" ? answer.decision.text : null;
+  let askedOwner = false;
   if (answer.decision.kind === "handoff") {
-    // A complete order outranks a refused reply or a failure: a person
-    // confirms it. The model's own reasons (a complaint, wholesale...) stay.
-    const decision = orderReady && answer.decision.source !== "model" ? orderReadyHandoff : answer.decision;
-    return handOff(conversation, triggerMid, decision, settings, { codes });
+    // The answer is simply not known: the owner is asked and the conversation
+    // stays here. Only the model's own NOT_IN_KB: a reply the guard refused,
+    // or any other reason, goes to a person as before.
+    const asked =
+      ask && answer.decision.source === "model" && answer.decision.category === "NOT_IN_KB"
+        ? await askOwner({
+            setup: ask,
+            conversation,
+            triggerMid,
+            output: answer.modelOutput,
+            partial: answer.decision.partial,
+            buyerText: pending.map((message) => message.text ?? message.transcript ?? "").filter(Boolean).join(" / "),
+            open,
+            products: catalog.products,
+          })
+        : null;
+    if (!asked || asked.kind === "unreachable") {
+      // A complete order outranks a refused reply or a failure: a person
+      // confirms it. The model's own reasons (a complaint, wholesale...) stay.
+      const decision = orderReady && answer.decision.source !== "model" ? orderReadyHandoff : answer.decision;
+      return handOff(conversation, triggerMid, decision, settings, { codes });
+    }
+    if (asked.text === null) return "waiting_owner";
+    reply = asked.text;
+    askedOwner = true;
   }
+  if (reply === null) return "ignored";
 
   // The model took a few seconds: is the conversation still the bot's?
   const fresh = await prisma.facebookConversation.findUnique({
@@ -479,11 +567,11 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
   if (!fresh || fresh.mode !== "BOT" || fresh.needsHuman) return "not_bot";
   if (!isBotWindowOpen(fresh.lastInboundAt)) return "window_closed";
 
-  const sent = await sendClaimed(conversation, triggerMid, answer.decision.text, codes);
+  const sent = await sendClaimed(conversation, triggerMid, reply, codes);
   if (sent.status === "sent") {
     // The pictures or the comparison it asked for, after its words.
-    if (answer.actions.length) await sendBotActions(conversation, answer.actions);
-    if (!orderReady) return "replied";
+    if (answer.actions.length && !askedOwner) await sendBotActions(conversation, answer.actions);
+    if (!orderReady) return askedOwner ? "asked_owner" : "replied";
     // The reply thanked the customer: the team is told, the customer is not again.
     await handOff(conversation, triggerMid, orderReadyHandoff, settings, { tellCustomer: false });
     return "order_ready";

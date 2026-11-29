@@ -5,6 +5,7 @@
  */
 import type { Prisma } from "@/app/generated/prisma/client";
 import { prisma } from "@/lib/db/client";
+import { activeSavedAnswers, answersFor, brandAnswers, productCategory } from "@/lib/questions/saved";
 import type { CatalogAttribute, CatalogProduct } from "./prompt";
 
 /** More than a brand can hold (MAX_PRODUCTS): the index has its own size cap. */
@@ -30,10 +31,13 @@ function objectionList(value: Prisma.JsonValue): { question: string; answer: str
   });
 }
 
-export async function loadCatalogForBot(
-  workspaceId: string
-): Promise<{ attributes: CatalogAttribute[]; products: CatalogProduct[] }> {
-  const [attributes, products] = await Promise.all([
+export async function loadCatalogForBot(workspaceId: string): Promise<{
+  attributes: CatalogAttribute[];
+  products: CatalogProduct[];
+  /** The owner's saved answers about the shop itself, as questions of the knowledge base. */
+  savedFaq: ReturnType<typeof brandAnswers>;
+}> {
+  const [attributes, products, saved] = await Promise.all([
     prisma.productAttribute.findMany({
       where: { workspaceId },
       orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
@@ -51,10 +55,12 @@ export async function loadCatalogForBot(
         related: { include: { related: { select: { id: true, name: true, status: true } } } },
       },
     }),
+    activeSavedAnswers(workspaceId),
   ]);
 
   return {
     attributes,
+    savedFaq: brandAnswers(saved),
     products: products.map((product) => ({
       id: product.id,
       name: product.name,
@@ -63,13 +69,15 @@ export async function loadCatalogForBot(
       price: product.price,
       available: product.available,
       landingUrl: product.landingUrl,
+      category: productCategory(product),
       description: product.description,
       howToUse: product.howToUse,
       attributes: attributeValues(product.attributes),
       strengths: product.strengths,
       comparisons: product.comparisons,
       suitableFor: product.suitableFor,
-      objections: objectionList(product.objections),
+      // The owner's answers from Telegram, kept for this product or its category, read like the card's own.
+      objections: [...objectionList(product.objections), ...answersFor(saved, product)],
       variants: product.variants.map((variant) => ({
         code: variant.code,
         name: variant.name,

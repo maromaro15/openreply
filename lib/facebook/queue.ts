@@ -132,7 +132,22 @@ export interface KnowledgeLearnJob {
   messageId: string;
 }
 
+// ─── Buyers' questions answered by the brand owner on Telegram (change 4) ───
+
+/** The owner's answer goes to every buyer waiting for it (lib/questions/jobs.ts). */
+export const OWNER_ANSWER_JOB = "owner-answer";
+/** The one reminder, 30 minutes after the question, in the daytime only. */
+export const OWNER_REMIND_JOB = "owner-remind";
+/** Nobody answered 30 minutes after the reminder: the waiting conversations go to a person. */
+export const OWNER_HANDOFF_JOB = "owner-handoff";
+
+/** An OwnerQuestion row. */
+export interface OwnerQuestionJob {
+  questionId: string;
+}
+
 export type FacebookJob =
+  | OwnerQuestionJob
   | FacebookCommentJob
   | FacebookMessageJob
   | FacebookBotReplyJob
@@ -199,6 +214,10 @@ export function botResumeJobId(conversationId: string, triggerMid: string): stri
 /** Message IDs ("m_…") may hold any character; always encoded. */
 export function messageJobId(pageId: string, mid: string, kind: FacebookMessageJob["kind"] = "message"): string {
   return `${kind === "echo" ? "fbe" : "fbm"}_${jobIdPart(pageId)}_${Buffer.from(mid).toString("base64url")}`;
+}
+
+export function ownerJobId(kind: "answer" | "remind" | "handoff", questionId: string, again = ""): string {
+  return `oq${kind[0]}_${jobIdPart(questionId)}${again ? `_${jobIdPart(again)}` : ""}`;
 }
 
 /** One run per Page at a time: a second click while one runs joins it. */

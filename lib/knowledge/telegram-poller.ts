@@ -1,10 +1,13 @@
 /**
  * Reads the brands' Telegram bots with getUpdates long polling, for the voice
- * interview (PLAN.md 6.15). No public webhook is needed.
+ * interview (PLAN.md 6.15) and for the owners' answers to buyers' questions
+ * (lib/questions/telegram.ts). No public webhook is needed.
  *
  * - Only the bots of brands with an interview running (or stopped within the
- *   resume window) are read; the others keep phase 8's behaviour, where the
- *   "fetch chats" button reads the unconfirmed updates itself.
+ *   resume window), or with a buyer's question open or settled within the
+ *   day, are read; the others keep phase 8's behaviour, where the "fetch
+ *   chats" button reads the unconfirmed updates itself. That button reads
+ *   without an offset, so it never takes an update away from this reader.
  * - One reader per bot across worker processes: a Redis lock with expiry,
  *   renewed while reading (Telegram answers 409 to a second getUpdates).
  * - The offset is stored per brand with the bot's ID (the token's numeric
@@ -19,9 +22,9 @@ import { chatsFromUpdates, TelegramError, telegramGetUpdates, type TelegramUpdat
 import { prisma } from "@/lib/db/client";
 import { readBoolEnv } from "@/lib/facebook/env";
 import { getRedisConnection } from "@/lib/queue/client";
+import { handleBotUpdate, hasLiveQuestion, questionWorkspaces } from "@/lib/questions/telegram";
 import {
   expireIdleInterviews,
-  handleInterviewUpdate,
   isPollable,
   pollableWorkspaces,
   recordSeenChats,
@@ -40,8 +43,11 @@ const EXPIRY_INTERVAL_MS = 60_000;
 export const MAX_ATTEMPTS = 3;
 const FAILURE_TTL_SECONDS = 24 * 60 * 60;
 const BATCH_SIZE = 20;
-/** Edits are left out: an edited answer would be taken for the answer to the next question. */
-const ALLOWED_UPDATES = ["message", "channel_post", "my_chat_member"];
+/**
+ * Edits are left out: an edited answer would be taken for the answer to the next question.
+ * callback_query: the buttons under the bot's own messages (lib/questions/telegram.ts).
+ */
+const ALLOWED_UPDATES = ["message", "channel_post", "my_chat_member", "callback_query"];
 const WEBHOOK_PAUSE_MS = 5 * 60_000;
 const BAD_TOKEN_PAUSE_MS = 10 * 60_000;
 const CONFLICT_WAIT_MS = 5_000;
@@ -61,7 +67,7 @@ export interface PollerDeps {
   enabled: boolean;
   redis: () => PollerRedis;
   getUpdates: typeof telegramGetUpdates;
-  handle: typeof handleInterviewUpdate;
+  handle: typeof handleBotUpdate;
   scanIntervalMs: number;
   pollTimeoutSeconds: number;
   /** The wait after the n-th failure in a row. */
@@ -73,7 +79,7 @@ function defaults(): PollerDeps {
     enabled: readBoolEnv("TELEGRAM_POLLING", true),
     redis: () => getRedisConnection() as unknown as PollerRedis,
     getUpdates: telegramGetUpdates,
-    handle: handleInterviewUpdate,
+    handle: handleBotUpdate,
     scanIntervalMs: SCAN_INTERVAL_MS,
     pollTimeoutSeconds: POLL_TIMEOUT_SECONDS,
     backoffMs: (failures) => Math.min(MAX_BACKOFF_MS, 2_000 * 2 ** Math.max(0, failures - 1)),
@@ -213,8 +219,8 @@ export function startTelegramPolling(overrides: Partial<PollerDeps> = {}): { sto
       let failures = 0;
       while (!stopped) {
         if (!(await renew(key))) return;
-        // The interview ended or the bot changed: leave the bot to phase 8, or start over with the new one.
-        if (!(await isPollable(workspaceId)) || (await telegramBotToken(workspaceId)) !== token) return;
+        // Nothing left to read for, or the bot changed: leave the bot to phase 8, or start over with the new one.
+        if (!((await isPollable(workspaceId)) || (await hasLiveQuestion(workspaceId))) || (await telegramBotToken(workspaceId)) !== token) return;
 
         let updates: TelegramUpdate[];
         try {
@@ -269,7 +275,7 @@ export function startTelegramPolling(overrides: Partial<PollerDeps> = {}): { sto
       expiredAt = Date.now();
       await expireIdleInterviews();
     }
-    for (const workspaceId of await pollableWorkspaces()) {
+    for (const workspaceId of new Set([...(await pollableWorkspaces()), ...(await questionWorkspaces())])) {
       if (stopped) return;
       if (loops.has(workspaceId) || (pausedUntil.get(workspaceId) ?? 0) > Date.now()) continue;
       const loop = pollBrand(workspaceId)

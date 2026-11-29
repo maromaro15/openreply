@@ -15,6 +15,8 @@ export const KNOWLEDGE_KINDS = ["PRODUCT", "DELIVERY", "FAQ", "RULE", "INFO"] as
 
 export const DEFAULT_HANDOFF_MESSAGE = "نرجعولك";
 export const DEFAULT_BUSY_MESSAGE = "الفريق مشغول ضرك، نتصلو بيك من بعد";
+/** What a buyer is told while the brand owner is asked on Telegram (change 4). */
+export const DEFAULT_ASK_OWNER_MESSAGE = "نتأكد لك من عند المسؤول ونرد عليك هنا. وإذا عندك سؤال آخر راني معاك.";
 export const DEFAULT_RESUME_AFTER_MINUTES = 20;
 export const DEFAULT_RESUME_AFTER_MESSAGES = 3;
 /** Past this size the interface warns: long prompts are slower and costlier. */
@@ -34,6 +36,9 @@ export const botSettingsSchema = z.object({
   /** 0 turns that way of coming back off. At most a day, and 50 messages. */
   resumeAfterMinutes: z.number().int().min(0).max(1440).default(DEFAULT_RESUME_AFTER_MINUTES),
   resumeAfterMessages: z.number().int().min(0).max(50).default(DEFAULT_RESUME_AFTER_MESSAGES),
+  /** Off unless the brand turns it on: a question the bot cannot answer goes to the owner on Telegram. */
+  askOwnerEnabled: z.boolean().default(false),
+  askOwnerMessage: text(640).min(1, "Write the message sent while the owner is asked.").default(DEFAULT_ASK_OWNER_MESSAGE),
 });
 
 export type BotSettingsInput = z.infer<typeof botSettingsSchema>;
@@ -66,6 +71,8 @@ export interface BotSettingsView extends BotPersonaView {
   busyMessage: string;
   resumeAfterMinutes: number;
   resumeAfterMessages: number;
+  askOwnerEnabled: boolean;
+  askOwnerMessage: string;
 }
 
 export async function getBotSettings(workspaceId: string): Promise<BotSettingsView> {
@@ -78,6 +85,8 @@ export async function getBotSettings(workspaceId: string): Promise<BotSettingsVi
     busyMessage: row?.busyMessage ?? DEFAULT_BUSY_MESSAGE,
     resumeAfterMinutes: row?.resumeAfterMinutes ?? DEFAULT_RESUME_AFTER_MINUTES,
     resumeAfterMessages: row?.resumeAfterMessages ?? DEFAULT_RESUME_AFTER_MESSAGES,
+    askOwnerEnabled: row?.askOwnerEnabled ?? false,
+    askOwnerMessage: row?.askOwnerMessage ?? DEFAULT_ASK_OWNER_MESSAGE,
     ...personaOf(row),
   };
 }
@@ -91,6 +100,8 @@ export async function saveBotSettings(workspaceId: string, input: BotSettingsInp
     busyMessage: input.busyMessage,
     resumeAfterMinutes: input.resumeAfterMinutes,
     resumeAfterMessages: input.resumeAfterMessages,
+    askOwnerEnabled: input.askOwnerEnabled,
+    askOwnerMessage: input.askOwnerMessage,
   };
   const row = await prisma.botSettings.upsert({
     where: { workspaceId },
@@ -105,6 +116,8 @@ export async function saveBotSettings(workspaceId: string, input: BotSettingsInp
     busyMessage: row.busyMessage,
     resumeAfterMinutes: row.resumeAfterMinutes,
     resumeAfterMessages: row.resumeAfterMessages,
+    askOwnerEnabled: row.askOwnerEnabled,
+    askOwnerMessage: row.askOwnerMessage,
     ...personaOf(row),
   };
 }

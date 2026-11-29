@@ -16,7 +16,7 @@ const HEARTBEAT_INTERVAL_MS = 30_000;
 const MAINTENANCE_INTERVAL_MS = 60 * 60 * 1000;
 
 const worker = createFacebookWorker();
-// The brands' Telegram bots: the voice interview's answers (PLAN.md 6.15).
+// The brands' Telegram bots: the voice interview's answers (PLAN.md 6.15) and the owners' answers to buyers' questions.
 const telegram = startTelegramPolling();
 const startedAt = new Date().toISOString();
 

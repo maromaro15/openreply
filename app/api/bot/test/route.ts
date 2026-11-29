@@ -73,7 +73,8 @@ export async function POST(request: NextRequest) {
     businessName: settings.businessName,
     pageName: context.workspace.name,
     instructions: settings.instructions,
-    knowledge,
+    // With the owner's saved answers about the shop itself, as in a conversation.
+    knowledge: [...knowledge, ...catalog.savedFaq],
     campaign: null,
     history: [
       ...parsed.data.history.map((message) => ({ from: message.from, by: "bot" as const, text: message.text })),

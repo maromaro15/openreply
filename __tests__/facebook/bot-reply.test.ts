@@ -35,6 +35,8 @@ const db = vi.hoisted(() => ({
   knowledgeEntry: { findMany: vi.fn() },
   product: { findMany: vi.fn() },
   productAttribute: { findMany: vi.fn() },
+  // The owner's saved answers (change 4): none, unless a test says so.
+  savedAnswer: { findMany: vi.fn() },
   $transaction: vi.fn(),
 }));
 const graph = vi.hoisted(() => ({ sendMessage: vi.fn(), getMessengerProfileName: vi.fn() }));
@@ -184,6 +186,7 @@ beforeEach(() => {
   db.facebookCampaign.findFirst.mockResolvedValue(null);
   db.product.findMany.mockResolvedValue([]);
   db.productAttribute.findMany.mockResolvedValue([]);
+  db.savedAnswer.findMany.mockResolvedValue([]);
   graph.sendMessage.mockResolvedValue({ recipient_id: "psid_1", message_id: "m_out_1" });
   modelSays({ handoff: false, category: "NONE", reason: "", reply: "السعر 4500 DA" });
 });
