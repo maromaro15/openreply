@@ -233,6 +233,38 @@ describe.skipIf(!databaseUrl)("The bot on PostgreSQL", () => {
     expect(queue.add.mock.calls.map(([name]) => name)).toEqual(["fb-bot-resume"]);
   });
 
+  it("a dashed colour code leaves with a left-to-right mark, is stored as written, and its echo is still the bot's own", async () => {
+    const product = await state.db.product.create({
+      data: {
+        workspaceId: "ws_a",
+        name: "بديل الرخام",
+        price: "1500 DA",
+        variants: { create: [{ workspaceId: "ws_a", code: "88-01", codeKey: "8801", name: "بني" }] },
+      },
+    });
+    modelSays({ handoff: false, category: "NONE", reason: "", reply: "إيه كاين اللون 88-01 بني" });
+    await processMessageJob(message({ psid: "p_dash", text: "كاين اللون 88-01؟" }));
+    await expect(processBotReplyJob(queuedBotJob())).resolves.toBe("replied");
+    // Sent with the mark (the code stays whole after Arabic letters), stored without it.
+    const sent = "إيه كاين اللون \u200E88-01 بني";
+    expect(graph.sendMessage.mock.calls[0][2]).toMatchObject({ text: sent });
+    const reply = (await conversationOf("p_dash")).messages.find((row) => row.author === "BOT")!;
+    expect(reply.text).toBe("إيه كاين اللون 88-01 بني");
+
+    // Facebook echoes the marked text: recognised by its metadata, nothing changes hands.
+    await expect(
+      processMessageJob(
+        message({ psid: "p_dash", kind: "echo", mid: reply.mid!, text: sent, metadata: `openreply:${reply.id}`, appId: "1517776481860111" })
+      )
+    ).resolves.toBe("reconciled");
+    const after = await conversationOf("p_dash");
+    expect(after).toMatchObject({ mode: "BOT", needsHuman: false });
+    expect(after.messages.filter((row) => row.direction === "OUTBOUND")).toEqual([
+      expect.objectContaining({ id: reply.id, author: "BOT", text: "إيه كاين اللون 88-01 بني", sendStatus: "SENT" }),
+    ]);
+    await state.db.product.delete({ where: { id: product.id } });
+  });
+
   it("a voice message: the bot waits for its transcript, then answers from it", async () => {
     voice.transcribeAudioUrl.mockResolvedValue({ transcript: "شحال الروبة القبايلية؟", mimeType: "audio/mp4", converted: true });
     await processMessageJob(

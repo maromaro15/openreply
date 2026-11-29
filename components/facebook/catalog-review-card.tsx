@@ -11,6 +11,7 @@ import Link from "next/link";
 import type { ReviewDraft } from "@/lib/catalog/intake/review";
 import { translateReason } from "@/lib/facebook/i18n";
 import { useFbI18n } from "@/lib/facebook/i18n/client";
+import { ltrCodes } from "@/lib/catalog/bidi";
 import { descriptionLines, formatPrice, ownerNoteLines, safeHex } from "./catalog-review-helpers";
 
 const buttonClass = "min-h-10 rounded px-4 py-2 text-sm font-semibold disabled:opacity-50";
@@ -100,6 +101,8 @@ export default function CatalogReviewCard({
   const disabled = locked || busy !== null;
   const { sentence, clash } = draft.sourceNote;
   const notes = ownerNoteLines(sentence);
+  // A colour code with a dash stays whole inside an Arabic line ("88-01", never "01-88").
+  const codes = [...draft.variants.map((variant) => variant.code), clash?.code];
 
   return (
     <article className="panel min-w-0 space-y-4 rounded p-4">
@@ -150,7 +153,7 @@ export default function CatalogReviewCard({
             <Field label={t("Details")}>
               <ul className="list-disc space-y-0.5 ps-5">
                 {facts.map((line, index) => (
-                  <li key={index}>{line}</li>
+                  <li key={index}>{ltrCodes(line, codes)}</li>
                 ))}
               </ul>
             </Field>
@@ -241,7 +244,7 @@ export default function CatalogReviewCard({
             <ul className="space-y-0.5 text-sm text-foreground" dir="auto">
               {notes.map((line, index) => (
                 <li key={index} className="break-words">
-                  {line}
+                  {ltrCodes(line, codes)}
                 </li>
               ))}
             </ul>

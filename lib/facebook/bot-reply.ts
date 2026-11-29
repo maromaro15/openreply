@@ -29,6 +29,7 @@ import { isOrderReady } from "@/lib/bot/persona-store";
 import { recognitionPromptLine } from "@/lib/catalog/recognize";
 import { IMAGE, parseImageAnalysis, recognizedProductIds } from "./image-recognition";
 import { PICTURES, sendBotActions } from "./bot-actions-send";
+import { ltrCodes } from "@/lib/catalog/bidi";
 import { loadCatalogForBot, rememberFocus } from "@/lib/catalog/bot";
 import {
   buildCatalogSection,
@@ -178,11 +179,16 @@ function orderReadyHandoffOf(settings: BotSettingsView) {
   return { kind: "handoff", category: "ORDER_READY", reason, source: "system" } as const;
 }
 
-/** Send one bot message, claimed on the trigger. Outcome of the send only. */
+/**
+ * Send one bot message, claimed on the trigger. Outcome of the send only.
+ * `codes`: the catalog's codes, kept left to right in what leaves (lib/catalog/bidi.ts);
+ * the stored row keeps the text as written.
+ */
 async function sendClaimed(
   conversation: Conversation,
   triggerMid: string,
-  text: string
+  text: string,
+  codes: string[] = []
 ): Promise<{ status: "sent" } | { status: "duplicate" } | { status: "error"; error: FacebookApiError; rowId: string }> {
   let row: FacebookMessage;
   try {
@@ -206,7 +212,7 @@ async function sendClaimed(
   try {
     const result = await sendMessage(conversation.page.pageId, pageToken(conversation.page), {
       psid: conversation.psid,
-      text,
+      text: ltrCodes(text, codes),
       metadata: messageMetadata(row.id),
     });
     const sentAt = new Date();
@@ -255,7 +261,7 @@ async function handOff(
   triggerMid: string,
   decision: Extract<BotDecision, { kind: "handoff" }>,
   settings: BotSettingsView,
-  { tellCustomer = true }: { tellCustomer?: boolean } = {}
+  { tellCustomer = true, codes = [] }: { tellCustomer?: boolean; codes?: string[] } = {}
 ): Promise<BotReplyOutcome> {
   const handoff = await handOffConversation(conversation.id, {
     category: decision.category,
@@ -275,7 +281,7 @@ async function handOff(
   if (!tellCustomer || fresh?.status !== "ACTIVE" || !isBotWindowOpen(conversation.lastInboundAt)) {
     return "handed_off";
   }
-  const sent = await sendClaimed(conversation, triggerMid, handoffText(decision.partial, handoffMessageFor(conversation, settings)));
+  const sent = await sendClaimed(conversation, triggerMid, handoffText(decision.partial, handoffMessageFor(conversation, settings)), codes);
   if (sent.status === "error") {
     // The conversation is with a person and they are alerted: no retry.
     await settle(sent.rowId, sent.error);
@@ -420,6 +426,7 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
     getBotMaxFullCards()
   );
 
+  const codes = catalog.products.flatMap((product) => [product.code ?? "", ...product.variants.map((variant) => variant.code)]);
   const previousDraft = parseOrderDraft(conversation.orderDraft);
   const voice = await loadVoiceForBot(
     conversation.workspaceId,
@@ -461,7 +468,7 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
     // A complete order outranks a refused reply or a failure: a person
     // confirms it. The model's own reasons (a complaint, wholesale...) stay.
     const decision = orderReady && answer.decision.source !== "model" ? orderReadyHandoff : answer.decision;
-    return handOff(conversation, triggerMid, decision, settings);
+    return handOff(conversation, triggerMid, decision, settings, { codes });
   }
 
   // The model took a few seconds: is the conversation still the bot's?
@@ -472,7 +479,7 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
   if (!fresh || fresh.mode !== "BOT" || fresh.needsHuman) return "not_bot";
   if (!isBotWindowOpen(fresh.lastInboundAt)) return "window_closed";
 
-  const sent = await sendClaimed(conversation, triggerMid, answer.decision.text);
+  const sent = await sendClaimed(conversation, triggerMid, answer.decision.text, codes);
   if (sent.status === "sent") {
     // The pictures or the comparison it asked for, after its words.
     if (answer.actions.length) await sendBotActions(conversation, answer.actions);

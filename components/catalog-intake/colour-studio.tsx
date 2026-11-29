@@ -1,5 +1,6 @@
 "use client";
 
+import { ltr } from "@/lib/catalog/bidi";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { suggestCode } from "@/lib/catalog/intake/client/codes";
 import { analyse, nearestNames, safeHex, samplePatch, suggestName, swatchCrop, tapToUV, type NameLang } from "@/lib/catalog/intake/client/colour";
@@ -202,14 +203,14 @@ export function ColourStudio({ product, index, onClose, onOpenIndex }: { product
     const r = save();
     if (r === "dup") return;
     onClose();
-    if (r === "ok") toast({ text: t("st.saved", { code: d.code.trim() || d.name.trim() }) });
+    if (r === "ok") toast({ text: t("st.saved", { code: ltr(d.code.trim()) || d.name.trim() }) });
   };
 
   const saveNext = () => {
     const wasNew = isNew;
     const r = save();
     if (r === "dup") return;
-    if (r === "ok") toast({ text: t("st.saved", { code: d.code.trim() || d.name.trim() }) });
+    if (r === "ok") toast({ text: t("st.saved", { code: ltr(d.code.trim()) || d.name.trim() }) });
     onOpenIndex(wasNew ? -1 : nextIdx);
   };
 
@@ -223,7 +224,7 @@ export function ColourStudio({ product, index, onClose, onOpenIndex }: { product
     const list = product.colours.filter((_, j) => j !== d.index);
     store.update((s) => trashBlobs(updateProduct(s, product.id, { colours: list }), [c?.swatch ?? "", ...(c?.photos ?? []), ...d.photos, d.swatch, ...d.removed], Date.now()));
     onClose();
-    toast({ text: t("st.deleted", { code: c?.code ?? "" }) });
+    toast({ text: t("st.deleted", { code: ltr(c?.code ?? "") }) });
   };
 
   const names = [
