@@ -1,10 +1,10 @@
 "use client";
 
 import { memo, useMemo, useState } from "react";
-import { codePlaceholder } from "@/lib/catalog/intake/client/codes";
 import { completeness, heldReason, missingEssentials, openQuestions, photoCount } from "@/lib/catalog/intake/client/completeness";
 import { blobIdsOf, needsSending } from "@/lib/catalog/intake/client/state";
 import type { PhoneProduct } from "@/lib/catalog/intake/client/types";
+import { sizeAsked } from "@/lib/catalog/intake/schema";
 import { useForm, useUi } from "./form-context";
 import { Icon } from "./icons";
 import type { MessageKey } from "./i18n";
@@ -69,7 +69,7 @@ const Card = memo(function Card({ p, lost, onOpen }: { p: PhoneProduct; lost: bo
   const q = openQuestions(p) > 0;
   const held = lost && !heldReason(p) ? "lost" : heldReason(p);
   const sentNow = p.sent && !needsSending(p);
-  const dims = [p.length, p.width].filter((d) => d.value.trim()).map((d) => `${d.value.trim()} ${opt("unit", d.unit)}`);
+  const dims = (sizeAsked(p.priceUnit) === "width" ? [p.width] : [p.length, p.width]).filter((d) => d.value.trim()).map((d) => `${d.value.trim()} ${opt("unit", d.unit)}`);
   const meta = [dims.join(" × "), p.price.trim() && `${p.price.trim()} ${t("f.currency")}${p.priceUnit ? ` / ${opt("priceUnit", p.priceUnit)}` : ""}`].filter(Boolean).join(" · ");
   const list = miss.slice(0, 3).map((k) => t(`miss.${k}` as MessageKey));
   const heldKey = held ? (`card.held.${held}` as MessageKey) : null;
@@ -89,7 +89,6 @@ const Card = memo(function Card({ p, lost, onOpen }: { p: PhoneProduct; lost: bo
           {sentNow && <span className="ci-st ci-st-ok">{t("card.sent")}</span>}
           {p.failed && <span className="ci-st ci-st-bad">{t("card.failed")}</span>}
           {p.sent && !sentNow && !p.failed && <span className="ci-st ci-st-ask">{t("card.changed")}</span>}
-          {p.sent?.code && <code className="ci-ccode">{p.sent.code}</code>}
         </span>
         <span className="ci-cmeta">{meta || t("card.nothing")}</span>
         {miss.length > 0 && (
@@ -108,7 +107,7 @@ const Card = memo(function Card({ p, lost, onOpen }: { p: PhoneProduct; lost: bo
 });
 
 export function ProductList({ items, onOpen, onAdd }: { items: PhoneProduct[]; onOpen: (id: string) => void; onAdd: () => void }) {
-  const { t, codePrefix, store } = useForm();
+  const { t, store } = useForm();
   const { missing } = store;
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
@@ -126,7 +125,7 @@ export function ProductList({ items, onOpen, onAdd }: { items: PhoneProduct[]; o
     if (filter === "incomplete" && completeness(p) >= 100) return false;
     if (filter === "questions" && !openQuestions(p)) return false;
     if (filter === "complete" && completeness(p) < 100) return false;
-    return !needle || `${p.name} ${p.code || codePlaceholder(codePrefix, p.ac)}`.toLowerCase().includes(needle);
+    return !needle || `${p.name} ${p.colours.map((c) => c.code).join(" ")}`.toLowerCase().includes(needle);
   });
   return (
     <section aria-labelledby="ci-list-t">

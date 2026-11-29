@@ -59,7 +59,6 @@ export function buildProductPayload(p: PhoneProduct, uploaded: Record<string, st
   return {
     clientId: p.id,
     name: clip(p.name, 200),
-    code: opt(p.code, 40),
     photos: uniq(p.photos.map(ref)).slice(0, INTAKE_LIMITS.photosPerProduct),
     price: num(p.price, 20),
     priceUnit: opt(p.priceUnit, 60),

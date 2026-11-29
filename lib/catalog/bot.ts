@@ -58,7 +58,8 @@ export async function loadCatalogForBot(
     products: products.map((product) => ({
       id: product.id,
       name: product.name,
-      code: product.code,
+      // A product from the catalog link carries an internal code (ND-01…) no buyer has ever seen: buyers know the colours' codes.
+      code: product.source === "CATALOG_LINK" ? null : product.code,
       price: product.price,
       available: product.available,
       landingUrl: product.landingUrl,

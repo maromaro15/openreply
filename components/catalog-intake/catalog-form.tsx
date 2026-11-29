@@ -108,10 +108,10 @@ function Form() {
 }
 
 /** The phone form: the whole page behind `/catalog/<token>`. `storageKey` names what is kept on the phone; it outlives a change of token. */
-export function CatalogForm({ token, storageKey, brandName, codePrefix }: { token: string; storageKey: string; brandName: string; codePrefix: string }) {
+export function CatalogForm({ token, storageKey, brandName }: { token: string; storageKey: string; brandName: string }) {
   const store = useCatalogStore(storageKey);
   return (
-    <FormProvider store={store} token={token} brandName={brandName} codePrefix={codePrefix}>
+    <FormProvider store={store} token={token} brandName={brandName}>
       <Form />
     </FormProvider>
   );

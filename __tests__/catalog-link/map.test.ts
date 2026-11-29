@@ -90,7 +90,7 @@ describe("mapIntakeProduct", () => {
       "السمك: 4.5 مم",
       "المادة: PVC",
       "الشكل: رخامي، لامع",
-      "يتباع بـ: رولو (5 م² في الرولو)",
+      "يتباع بـ: رولو كامل (5 م² في الرولو)",
       "سعر الجملة: 3000 دج (أقل كمية: 10 رولو)",
       "ما يقاومش الماء",
       "ما يقاومش الحرارة",
@@ -109,7 +109,29 @@ describe("mapIntakeProduct", () => {
     expect(mapped.description).toContain("المادة: bambou");
     expect(mapped.description).toContain("الفئة: ستائر");
     expect(mapped.description).toContain("الشكل: كريستال");
-    expect(mapped.description).toContain("يتباع بـ: طقم");
+    // "Sold by" is only asked when the price is by the metre or the square metre.
+    expect(mapped.description).not.toContain("يتباع بـ");
+  });
+
+  it("words the size and the sale by what the price is for, in a shopkeeper's words", () => {
+    const dims = { length: { value: "3", unit: "m" as const }, width: { value: "1.2", unit: "m" as const } };
+    // A whole roll has a length and a width; "sold by" would only repeat the price.
+    const roll = mapIntakeProduct(product({ price: "6000", priceUnit: "roll", ...dims, sellBy: "roll", qtyPerUnit: "1" }), {
+      lengthAttributeKey: "len",
+    });
+    expect(roll.description!.split("\n")).toEqual(["السعر: 6000 دج للرولو كامل", "مقاس الرولو: 3 متر × 1.2 متر"]);
+    expect(roll.attributes).toEqual({ len: "300-cm x 120-cm" });
+    // By the metre the shop cuts the length: only the width is a fact, and a typed "sold by" is kept as written.
+    const metre = mapIntakeProduct(product({ price: "1500", priceUnit: "linear_m", ...dims, sellBy: "طقم" }), {
+      lengthAttributeKey: "len",
+    });
+    expect(metre.description!.split("\n")).toEqual([
+      "السعر: 1500 دج للمتر (نقصّو للزبون قد ما يحب)",
+      "العرض: 1.2 متر",
+      "يتباع بـ: طقم",
+    ]);
+    expect(metre.attributes).toEqual({ len: "120-cm" });
+    expect(`${roll.description}${metre.description}`).not.toContain("طولي");
   });
 
   it("is in stock and without a TEXT line by default, and out of stock is not available", () => {

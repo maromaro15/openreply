@@ -86,6 +86,30 @@ export async function nextFreeCode(workspaceId: string, prefix: string): Promise
   return `${prefix}-${String(next).padStart(2, "0")}`;
 }
 
+/** The list gives way, never the rest of the reviewer's note. */
+const MAX_SHARED_LINE = 400;
+
+/**
+ * The colour codes of a card that another product of the brand also holds, as
+ * one line of the reviewer's note; null when there is none. A buyer who writes
+ * such a code could mean either product, so the reviewer reads it before
+ * approving. Never said to the phone: it would tell what the brand's catalog holds.
+ */
+async function sharedColourLine(workspaceId: string, codes: string[], ownIds: string[]): Promise<string | null> {
+  const keys = [...new Set(codes.map((code) => normalizeCode(code)).filter(Boolean))];
+  if (keys.length === 0) return null;
+  const rows = await prisma.productVariant.findMany({
+    where: { workspaceId, codeKey: { in: keys }, product: { workspaceId, status: { not: "ARCHIVED" }, id: { notIn: ownIds } } },
+    orderBy: [{ codeKey: "asc" }, { product: { name: "asc" } }],
+    take: 20,
+    select: { code: true, product: { select: { name: true } } },
+  });
+  if (rows.length === 0) return null;
+  const items = rows.map((row) => `${row.code} («${row.product.name.replace(/\s+/g, " ").trim()}»)`);
+  const line = `نفس كود اللون في منتوج آخر: ${items.join("، ")}`;
+  return line.length > MAX_SHARED_LINE ? `${line.slice(0, MAX_SHARED_LINE - 1)}…` : line;
+}
+
 type CodeDecision = { code: string | null; clash: { code: string; holder: string } | null };
 
 /**
@@ -367,6 +391,13 @@ async function processProduct(
     imageId: colourRows[index][0] ?? null,
   }));
 
+  const sharedLine = await sharedColourLine(
+    workspaceId,
+    mapped.colours.map((colour) => colour.code),
+    siblings.map((row) => row.id)
+  );
+  const noteSentence = sharedLine ? `${mapped.noteSentence}\n${sharedLine}` : mapped.noteSentence;
+
   let decision: CodeDecision = { code: null, clash: null };
   let saved: Awaited<ReturnType<typeof createProduct>> | null = null;
   // A code taken between the check and the write is decided again, a few times.
@@ -399,7 +430,7 @@ async function processProduct(
     });
     // The note, with the code-clash line, goes in this first write: a draft that lost its
     // code to a clash can never exist without saying so (approve-all skips it by that line).
-    const sourceNote = draftNote(mapped.noteSentence, decision.clash);
+    const sourceNote = draftNote(noteSentence, decision.clash);
     saved = draft
       ? await updateProduct(workspaceId, draft.id, input, { onlyStatus: "DRAFT", sourceNote })
       : await createProduct(workspaceId, input, { source: "CATALOG_LINK", sourceRef: ref, sourceNote });

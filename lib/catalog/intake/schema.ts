@@ -56,6 +56,21 @@ export const INSTALL = ["glue", "clips", "screws", "interlock"] as const;
 export const WARRANTY = ["none", "6_months", "1_year", "2_years", "5_years", "10_years"] as const;
 
 /**
+ * What the size question asks, by the unit the price is for. Sold by the metre
+ * the shop cuts the length, so only the width is asked; by the square metre
+ * the size is optional; anything else (a roll, a carton, a piece…) has a
+ * length and a width.
+ */
+export function sizeAsked(priceUnit: string | null | undefined): "both" | "width" | "optional" {
+  return priceUnit === "linear_m" ? "width" : priceUnit === "sqm" ? "optional" : "both";
+}
+
+/** "Sold by" and "how much in a unit" only say something new when the price is by the metre or the square metre. */
+export function sellDetailsAsked(priceUnit: string | null | undefined): boolean {
+  return priceUnit === "sqm" || priceUnit === "linear_m";
+}
+
+/**
  * Text pasted from a chat app carries invisible direction marks, and a code
  * that only looks like another one would slip past the clash check. Format
  * characters go; line breaks and other control characters become a space.
@@ -103,7 +118,11 @@ export const intakeProductSchema = z.object({
   /** The phone's own id for this product: sending it again updates the same draft. */
   clientId: z.string().regex(/^[a-z0-9]{6,16}$/),
   name: text(200).min(1),
-  /** Empty: the server gives it the brand's next free code (ND-01, ND-02…). */
+  /**
+   * The form no longer asks for it: the server gives the brand's next free code
+   * (ND-01, ND-02…), an internal one only the dashboard shows. Still read from
+   * a phone that typed one before.
+   */
   code: optionalText(40),
   /** The first one is the main photo. */
   photos: z.array(photoRefSchema).min(1).max(INTAKE_LIMITS.photosPerProduct),

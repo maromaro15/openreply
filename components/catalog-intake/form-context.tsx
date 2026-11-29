@@ -15,7 +15,6 @@ type Ui = {
   t: Translate;
   /** Label of a choice (known id or typed text). */
   opt: (field: OptionField, value: string) => string;
-  codePrefix: string;
   photos: PhotoDb;
 };
 
@@ -48,13 +47,11 @@ export function FormProvider({
   store,
   token,
   brandName,
-  codePrefix,
   children,
 }: {
   store: CatalogStore;
   token: string;
   brandName: string;
-  codePrefix: string;
   children: ReactNode;
 }) {
   const [lang, setLangState] = useState<Lang>("ar");
@@ -99,10 +96,9 @@ export function FormProvider({
       dir: lang === "ar" ? "rtl" : "ltr",
       t: (key: MessageKey, vars) => translate(lang, key, vars),
       opt: (field, v) => optionLabel(lang, field, v),
-      codePrefix,
       photos,
     }),
-    [lang, codePrefix, photos],
+    [lang, photos],
   );
   const value = useMemo<Ctx>(() => ({ ...ui, setLang, store, token, brandName, toast, toastState, dismissToast }), [ui, setLang, store, token, brandName, toast, toastState, dismissToast]);
   return (

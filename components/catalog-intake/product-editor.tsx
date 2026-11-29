@@ -2,14 +2,14 @@
 
 import { useState } from "react";
 import { completeness, hasEssential, missingEssentials, type Essential } from "@/lib/catalog/intake/client/completeness";
-import { codePlaceholder } from "@/lib/catalog/intake/client/codes";
 import { duplicateProduct, removeProduct, restoreProduct, trashBlobs, updateProduct } from "@/lib/catalog/intake/client/state";
 import type { PhoneProduct } from "@/lib/catalog/intake/client/types";
-import { INTAKE_LIMITS } from "@/lib/catalog/intake/schema";
+import { INTAKE_LIMITS, PRICE_UNITS, sizeAsked } from "@/lib/catalog/intake/schema";
 import { ColoursField } from "./colours-field";
 import { ExtraSections } from "./extra-sections";
 import { DimField, FieldCard, Hint, Label, NumberField, SelectField, Seg, TextField, type Mark } from "./fields";
 import { useForm } from "./form-context";
+import type { MessageKey } from "./i18n";
 import { Icon } from "./icons";
 import { PhotoGrid } from "./photos";
 import { Sheet } from "./sheet";
@@ -31,7 +31,7 @@ export function ProductEditor({
   onOpen: (id: string) => void;
   onOpenStudio: (index: number) => void;
 }) {
-  const { t, store, toast, codePrefix } = useForm();
+  const { t, store, toast } = useForm();
   const [sure, setSure] = useState(false);
   const p = product;
   const set = (patch: Partial<PhoneProduct>) => store.update((s) => updateProduct(s, p.id, patch));
@@ -93,7 +93,12 @@ export function ProductEditor({
     });
   };
 
-  const placeholder = codePlaceholder(codePrefix, p.ac);
+  // The size question follows what the price is for: a whole roll has a length and a width,
+  // by the metre the shop cuts the length, by the square metre the size is optional.
+  const unit = PRICE_UNITS.find((u) => u === p.priceUnit);
+  const asked = sizeAsked(p.priceUnit);
+  const sizeLabel = asked === "width" ? t("f.width") : unit === "piece" || unit === "roll" || unit === "carton" ? t(`f.size.${unit}`) : t("f.size");
+  const sizeMark: Mark = asked === "optional" ? "optional" : asked === "width" ? mark(p, "width") : mark(p, "length", "width");
 
   return (
     <Sheet labelledBy="ci-ed-t" zIndex={30} onEscape={onClose} className="ci-ed">
@@ -121,7 +126,8 @@ export function ProductEditor({
             </div>
 
             <FieldCard icon="tag" label={t("f.name")} mark={mark(p, "name")} labelId="ci-l-name">
-              <TextField id="ci-name" value={p.name} onChange={(v) => set({ name: v })} placeholder={t("f.name.ph")} maxLength={200} />
+              <TextField id="ci-name" value={p.name} onChange={(v) => set({ name: v })} maxLength={200} describedBy="ci-name-h" />
+              <Hint id="ci-name-h">{t("f.name.ph")}</Hint>
             </FieldCard>
 
             <FieldCard icon="camera" label={t("f.photos")} mark={mark(p, "photos")} labelId="ci-l-photos">
@@ -136,7 +142,7 @@ export function ProductEditor({
             </FieldCard>
 
             <FieldCard icon="cash" label={t("f.price")} mark={mark(p, "price", "priceUnit")} labelId="ci-l-price">
-              <div className="ci-two">
+              <div className="ci-two ci-two-unit">
                 <div>
                   <Label htmlFor="ci-price">{t("f.price.label")}</Label>
                   <NumberField id="ci-price" value={p.price} onChange={(v) => set({ price: v })} suffix={t("f.currency")} />
@@ -146,19 +152,25 @@ export function ProductEditor({
                   <SelectField id="ci-punit" field="priceUnit" value={p.priceUnit} onChange={(v) => set({ priceUnit: v })} />
                 </div>
               </div>
+              <Hint>{t(unit ? (`f.price.ex.${unit}` as MessageKey) : "f.price.ex")}</Hint>
             </FieldCard>
 
-            <FieldCard icon="ruler" label={t("f.size")} mark={mark(p, "length", "width")} labelId="ci-l-size">
-              <div className="ci-two">
-                <div>
-                  <Label htmlFor="ci-len">{t("f.length")}</Label>
-                  <DimField id="ci-len" label={t("f.length")} value={p.length} onChange={(v) => set({ length: v })} />
+            <FieldCard icon="ruler" label={sizeLabel} mark={sizeMark} labelId="ci-l-size">
+              {asked === "width" ? (
+                <DimField id="ci-wid" label={t("f.width")} value={p.width} onChange={(v) => set({ width: v })} />
+              ) : (
+                <div className="ci-two">
+                  <div>
+                    <Label htmlFor="ci-len">{t("f.length")}</Label>
+                    <DimField id="ci-len" label={t("f.length")} value={p.length} onChange={(v) => set({ length: v })} />
+                  </div>
+                  <div>
+                    <Label htmlFor="ci-wid">{t("f.width")}</Label>
+                    <DimField id="ci-wid" label={t("f.width")} value={p.width} onChange={(v) => set({ width: v })} />
+                  </div>
                 </div>
-                <div>
-                  <Label htmlFor="ci-wid">{t("f.width")}</Label>
-                  <DimField id="ci-wid" label={t("f.width")} value={p.width} onChange={(v) => set({ width: v })} />
-                </div>
-              </div>
+              )}
+              <Hint>{t(asked === "width" ? "f.size.ex.linear_m" : asked === "optional" ? "f.size.ex.sqm" : "f.size.ex")}</Hint>
             </FieldCard>
 
             <FieldCard icon="check" label={t("f.availability")} mark={mark(p, "availability")} labelId="ci-l-avail">
@@ -177,12 +189,6 @@ export function ProductEditor({
               <SelectField id="ci-cat" field="category" value={p.category} onChange={(v) => set({ category: v })} />
             </FieldCard>
           </div>
-
-          <FieldCard icon="hash" label={t("f.code")} mark="optional" labelId="ci-l-code">
-            <TextField id="ci-code" ltr maxLength={40} autoCapitalize="characters" value={p.code} onChange={(v) => set({ code: v })} placeholder={placeholder} describedBy="ci-code-h" />
-            <Hint id="ci-code-h">{t("f.code.hint", { prefix: codePrefix })}</Hint>
-            {p.sent?.code && <p className="ci-sentcode">{t("ed.sentCode", { code: p.sent.code })}</p>}
-          </FieldCard>
 
           <ExtraSections product={p} set={set} />
 

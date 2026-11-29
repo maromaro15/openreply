@@ -2,7 +2,7 @@
 
 import { useId, useState, type ReactNode } from "react";
 import type { PhoneProduct } from "@/lib/catalog/intake/client/types";
-import { INTAKE_LIMITS } from "@/lib/catalog/intake/schema";
+import { INTAKE_LIMITS, sellDetailsAsked } from "@/lib/catalog/intake/schema";
 import { FaqField } from "./faq-field";
 import { AreaField, DimField, Hint, Label, NumberField, SelectField, Seg, TextField, Multi } from "./fields";
 import { useForm } from "./form-context";
@@ -48,6 +48,8 @@ function Row({ label, htmlFor, id, hint, children }: { label: MessageKey; htmlFo
 /** The optional information, in the old form's five sections. */
 export function ExtraSections({ product: p, set }: { product: PhoneProduct; set: (patch: Partial<PhoneProduct>) => void }) {
   const { t } = useForm();
+  // Asked only when the price is by the metre or the square metre: otherwise the price and the size already said it.
+  const sell = sellDetailsAsked(p.priceUnit);
   return (
     <div className="ci-extra">
       <div className="ci-extrah">
@@ -63,23 +65,27 @@ export function ExtraSections({ product: p, set }: { product: PhoneProduct; set:
         <Row label="f.look" id="ci-l-look">
           <Multi field="look" value={p.look} onChange={(v) => set({ look: v })} labelledBy="ci-l-look" max={12} />
         </Row>
-        <Row label="f.thickness" htmlFor="ci-thk">
+        <Row label="f.thickness" htmlFor="ci-thk" hint="f.thickness.ex">
           <DimField id="ci-thk" label={t("f.thickness")} value={p.thickness} onChange={(v) => set({ thickness: v })} />
         </Row>
       </Group>
 
-      <Group title={t("g.sell")} count={filled(p.sellBy, p.qtyPerUnit, p.wholesalePrice, p.wholesaleMin)} total={4}>
-        <Row label="f.sellBy" htmlFor="ci-sell" hint="f.sellBy.hint">
-          <SelectField id="ci-sell" field="sellBy" value={p.sellBy} onChange={(v) => set({ sellBy: v })} />
-        </Row>
-        <Row label="f.qty" htmlFor="ci-qty">
-          <TextField id="ci-qty" value={p.qtyPerUnit} onChange={(v) => set({ qtyPerUnit: v })} placeholder={t("f.qty.ph")} maxLength={120} />
-        </Row>
-        <Row label="f.wprice" htmlFor="ci-wp">
+      <Group title={t("g.sell")} count={filled(...(sell ? [p.sellBy, p.qtyPerUnit] : []), p.wholesalePrice, p.wholesaleMin)} total={sell ? 4 : 2}>
+        {sell && (
+          <>
+            <Row label="f.sellBy" htmlFor="ci-sell" hint="f.sellBy.hint">
+              <SelectField id="ci-sell" field="sellBy" value={p.sellBy} onChange={(v) => set({ sellBy: v })} />
+            </Row>
+            <Row label="f.qty" htmlFor="ci-qty" hint="f.qty.ph">
+              <TextField id="ci-qty" value={p.qtyPerUnit} onChange={(v) => set({ qtyPerUnit: v })} maxLength={120} />
+            </Row>
+          </>
+        )}
+        <Row label="f.wprice" htmlFor="ci-wp" hint="f.wprice.ex">
           <NumberField id="ci-wp" value={p.wholesalePrice} onChange={(v) => set({ wholesalePrice: v })} suffix={t("f.currency")} />
         </Row>
-        <Row label="f.wmin" htmlFor="ci-wm">
-          <TextField id="ci-wm" value={p.wholesaleMin} onChange={(v) => set({ wholesaleMin: v })} placeholder={t("f.wmin.ph")} maxLength={120} />
+        <Row label="f.wmin" htmlFor="ci-wm" hint="f.wmin.ph">
+          <TextField id="ci-wm" value={p.wholesaleMin} onChange={(v) => set({ wholesaleMin: v })} maxLength={120} />
         </Row>
       </Group>
 
@@ -112,16 +118,16 @@ export function ExtraSections({ product: p, set }: { product: PhoneProduct; set:
         count={filled(p.faq.some((q) => q.question.trim()) ? "x" : "", p.comparison, p.forWhom, p.landingUrl, p.description, p.privateNote)}
         total={6}
       >
-        <Row label="f.faq" id="ci-l-faq">
+        <Row label="f.faq" id="ci-l-faq" hint="f.faq.ex">
           <FaqField value={p.faq} onChange={(v) => set({ faq: v.slice(0, INTAKE_LIMITS.faqPerProduct) })} />
         </Row>
-        <Row label="f.comparison" htmlFor="ci-cmp">
-          <AreaField id="ci-cmp" value={p.comparison} onChange={(v) => set({ comparison: v })} placeholder={t("f.comparison.ph")} maxLength={2000} />
+        <Row label="f.comparison" htmlFor="ci-cmp" hint="f.comparison.ph">
+          <AreaField id="ci-cmp" value={p.comparison} onChange={(v) => set({ comparison: v })} maxLength={2000} />
         </Row>
-        <Row label="f.forWhom" htmlFor="ci-fw">
-          <AreaField id="ci-fw" rows={2} value={p.forWhom} onChange={(v) => set({ forWhom: v })} placeholder={t("f.forWhom.ph")} maxLength={600} />
+        <Row label="f.forWhom" htmlFor="ci-fw" hint="f.forWhom.ph">
+          <AreaField id="ci-fw" rows={2} value={p.forWhom} onChange={(v) => set({ forWhom: v })} maxLength={600} />
         </Row>
-        <Row label="f.landingUrl" htmlFor="ci-url">
+        <Row label="f.landingUrl" htmlFor="ci-url" hint="f.landingUrl.ex">
           <TextField id="ci-url" ltr inputMode="url" value={p.landingUrl} onChange={(v) => set({ landingUrl: v })} placeholder="https://…" maxLength={500} />
         </Row>
         <Row label="f.description" htmlFor="ci-desc" hint="f.description.hint">

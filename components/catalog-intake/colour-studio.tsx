@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { suggestCode } from "@/lib/catalog/intake/client/codes";
 import { analyse, nearestNames, safeHex, samplePatch, suggestName, swatchCrop, tapToUV, type NameLang } from "@/lib/catalog/intake/client/colour";
-import { applyDraft, discardedBlobs, draftOf, hasSample, isDuplicateCode, isEmptyDraft, nextIncompleteColour, type ColourDraft } from "@/lib/catalog/intake/client/colours";
+import { applyDraft, discardedBlobs, draftOf, hasSample, isDuplicateCode, isEmptyDraft, nextIncompleteColour, otherHolderOf, type ColourDraft } from "@/lib/catalog/intake/client/colours";
 import { randomId } from "@/lib/catalog/intake/client/ids";
 import { loadForSampling, releaseCanvas } from "@/lib/catalog/intake/client/images";
 import { trashBlobs, updateProduct } from "@/lib/catalog/intake/client/state";
@@ -49,6 +49,8 @@ export function ColourStudio({ product, index, onClose, onOpenIndex }: { product
   const codes = product.colours.map((c) => c.code);
   const suggested = !d.code ? suggestCode(codes, d.index) : "";
   const dup = isDuplicateCode(product.colours, d.index, d.code);
+  // Another product of this phone already has the code: said at once, never blocking.
+  const elsewhere = otherHolderOf(store.read().items, product.id, d.code);
   const storedPreview = usePhotoUrl(d.swatch || "", "full");
   const chipImage = previewUrl || (d.swatch ? storedPreview : "");
   const showPhotoView = view === "photo" && !!sampler;
@@ -382,11 +384,20 @@ export function ColourStudio({ product, index, onClose, onOpenIndex }: { product
               {t("st.dup")}
             </p>
           )}
+          {elsewhere !== null && (
+            <p className="ci-warn" role="status">
+              {t("st.dupOther", { name: elsewhere || t("card.unnamed") })}
+            </p>
+          )}
+          <p className="ci-hint">{t("st.code.ex")}</p>
 
           <label className="ci-lbl" htmlFor="ci-sname">
             {t("st.name")}
           </label>
-          <input id="ci-sname" className="ci-in" maxLength={80} value={d.name} placeholder={t("st.name.ph")} autoComplete="off" onChange={(e) => setD({ ...d, name: e.target.value })} />
+          <input id="ci-sname" className="ci-in" maxLength={80} value={d.name} autoComplete="off" aria-describedby="ci-sname-h" onChange={(e) => setD({ ...d, name: e.target.value })} />
+          <p className="ci-hint" id="ci-sname-h">
+            {t("st.name.ph")}
+          </p>
           {names.length > 0 && (
             <div className="ci-crow">
               {names.map((n) => (

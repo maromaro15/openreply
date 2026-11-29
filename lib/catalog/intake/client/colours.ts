@@ -1,5 +1,6 @@
+import { normalizeCode } from "@/lib/catalog/codes";
 import { randomId } from "./ids";
-import type { PhoneColour } from "./types";
+import type { PhoneColour, PhoneProduct } from "./types";
 
 /** What the colour studio is editing. `index` -1 is a colour not added yet. */
 export type ColourDraft = {
@@ -27,6 +28,36 @@ export const isEmptyDraft = (d: ColourDraft): boolean => !d.code.trim() && !d.na
 export function isDuplicateCode(colours: PhoneColour[], index: number, code: string): boolean {
   const c = code.trim().toLowerCase();
   return !!c && colours.some((x, j) => j !== index && x.code.trim().toLowerCase() === c);
+}
+
+/** The name ("" when it has none) of another product of the list that already holds this colour code, or null. */
+export function otherHolderOf(items: Pick<PhoneProduct, "id" | "name" | "colours">[], productId: string, code: string): string | null {
+  const key = normalizeCode(code);
+  if (!key) return null;
+  const holder = items.find((p) => p.id !== productId && p.colours.some((c) => normalizeCode(c.code) === key));
+  return holder ? holder.name.trim() : null;
+}
+
+/**
+ * Colour codes that more than one product of the list holds, with those
+ * products' names. Compared as the server and the bot compare codes
+ * ("88-01" is "8801"): a buyer who writes such a code could mean either.
+ */
+export function sharedColourCodes(items: Pick<PhoneProduct, "id" | "name" | "colours">[]): { code: string; products: string[] }[] {
+  const byKey = new Map<string, { code: string; ids: Set<string>; products: string[] }>();
+  for (const p of items) {
+    for (const c of p.colours) {
+      const key = normalizeCode(c.code);
+      if (!key) continue;
+      const hit = byKey.get(key) ?? { code: c.code.trim(), ids: new Set<string>(), products: [] };
+      if (!hit.ids.has(p.id)) {
+        hit.ids.add(p.id);
+        hit.products.push(p.name.trim());
+      }
+      byKey.set(key, hit);
+    }
+  }
+  return [...byKey.values()].filter((hit) => hit.ids.size > 1).map(({ code, products }) => ({ code, products }));
 }
 
 /** Blobs the draft made that the saved colour does not hold: nothing refers to them once the draft is thrown away. */

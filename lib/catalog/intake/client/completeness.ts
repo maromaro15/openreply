@@ -1,7 +1,8 @@
+import { sizeAsked } from "../schema";
 import { blobIdsOf } from "./state";
 import type { PhoneProduct } from "./types";
 
-/** The ten essentials the completeness ring counts (advisory, as in the old form). */
+/** The essentials the completeness ring counts (advisory, as in the old form); the size ones follow the price unit. */
 export const ESSENTIALS = [
   "name",
   "photos",
@@ -30,12 +31,20 @@ export function hasEssential(p: PhoneProduct, key: Essential): boolean {
   }
 }
 
+/** The essentials asked of this product: by the metre no length, by the square metre no size at all. */
+export function essentialsOf(p: Pick<PhoneProduct, "priceUnit">): Essential[] {
+  const asked = sizeAsked(p.priceUnit);
+  const skipped: Essential[] = asked === "optional" ? ["length", "width"] : asked === "width" ? ["length"] : [];
+  return ESSENTIALS.filter((k) => !skipped.includes(k));
+}
+
 export function missingEssentials(p: PhoneProduct): Essential[] {
-  return ESSENTIALS.filter((k) => !hasEssential(p, k));
+  return essentialsOf(p).filter((k) => !hasEssential(p, k));
 }
 
 export function completeness(p: PhoneProduct): number {
-  return Math.round(((ESSENTIALS.length - missingEssentials(p).length) / ESSENTIALS.length) * 100);
+  const all = essentialsOf(p).length;
+  return Math.round(((all - missingEssentials(p).length) / all) * 100);
 }
 
 /** A question the shop owner has not answered yet. */

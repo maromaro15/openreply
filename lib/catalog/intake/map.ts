@@ -3,24 +3,32 @@
  *
  * The bot answers in Arabic, so every id turns into the Arabic label of the
  * old form (a value the shop owner typed passes through as written), whatever
- * language the form was in. The description's fact lines, their order and
- * their words are those of the old form's CSV export, so a card from the link
- * reads like a card from the Excel template.
+ * language the form was in. The description's fact lines and their order are
+ * those of the old form's CSV export. Their words are a shopkeeper's, never a
+ * technical term ("متر طولي"): the bot repeats what it reads to the buyer.
  */
 import { isWebLink, MAX_STRENGTHS } from "@/lib/catalog/products";
-import type { IntakeProduct } from "./schema";
+import { sellDetailsAsked, sizeAsked, type IntakeProduct } from "./schema";
 
 /** Arabic label of each option id, as the old form showed them. */
 export const LABELS = {
-  priceUnit: { piece: "حبة", sqm: "متر مربع", linear_m: "متر طولي", roll: "رولو", carton: "كرطون" },
+  priceUnit: { piece: "حبة", sqm: "متر مربع", linear_m: "المتر (نقصّو للزبون)", roll: "رولو كامل", carton: "كرطون" },
   /** "السعر: N دج <this>". */
-  priceUnitPhrase: { piece: "للحبة", sqm: "للمتر المربع", linear_m: "للمتر الطولي", roll: "للرولو", carton: "للكرطون" },
+  priceUnitPhrase: {
+    piece: "للحبة",
+    sqm: "للمتر المربع",
+    linear_m: "للمتر (نقصّو للزبون قد ما يحب)",
+    roll: "للرولو كامل",
+    carton: "للكرطون",
+  },
+  /** "<this>: 3 متر × 1.2 متر", for a unit that has a size of its own. */
+  sizeOf: { piece: "مقاس الحبة", roll: "مقاس الرولو", carton: "مقاس الكرطون" },
   availability: { in_stock: "متوفر", low_stock: "قليل", out_of_stock: "ماكانش", on_order: "بالطلب" },
   material: { pvc: "PVC", spc: "SPC", wpc: "WPC", vinyl: "فينيل", aluminium: "ألومنيوم", wood: "خشب", mdf: "MDF" },
   category: { wall_decor: "ديكور حيط", floor: "أرضية", ceiling: "سقف", accessory: "إكسسوار وتشطيب" },
   dimUnit: { cm: "سم", m: "متر", mm: "مم" },
   look: { marble: "رخامي", wood: "خشبي", stone: "حجري", plain: "سادة", glossy: "لامع", matte: "مطفي", "3d": "3D" },
-  sellBy: { piece: "حبة", carton: "كرطون", roll: "رولو", sqm: "متر مربع", linear_m: "متر طولي" },
+  sellBy: { piece: "حبة", carton: "كرطون", roll: "رولو كامل", sqm: "متر مربع", linear_m: "المتر (نقصّو للزبون)" },
   place: {
     wall: "حيط",
     floor: "أرضية",
@@ -189,14 +197,19 @@ function descriptionFacts(product: IntakeProduct, price: string | null): string[
     lines.push(`التوفر: ${LABELS.availability[product.availability]}`);
   }
   if (product.category) lines.push(`الفئة: ${label(LABELS.category, product.category)}`);
-  const size = [product.length, product.width].flatMap((dim) => (dim ? [dimText(dim)] : []));
-  if (size.length) lines.push(`المقاس: ${size.join(" × ")}`);
+  // The form's own rule, held here too: a phone with an older page may still send what is no longer asked.
+  const asked = sizeAsked(unit);
+  const size = (asked === "width" ? [product.width] : [product.length, product.width]).flatMap((dim) => (dim ? [dimText(dim)] : []));
+  const sizeTitle = asked === "width" ? "العرض" : unit && Object.hasOwn(LABELS.sizeOf, unit) ? label(LABELS.sizeOf, unit) : "المقاس";
+  if (size.length) lines.push(`${sizeTitle}: ${size.join(" × ")}`);
   if (product.thickness) lines.push(`السمك: ${dimText(product.thickness)}`);
   if (product.material) lines.push(`المادة: ${label(LABELS.material, product.material)}`);
   if (product.look.length) lines.push(`الشكل: ${product.look.map((id) => label(LABELS.look, id)).join(SEP)}`);
-  const sell = product.sellBy ? label(LABELS.sellBy, product.sellBy) : "";
-  if (sell) lines.push(`يتباع بـ: ${sell}${product.qtyPerUnit ? ` (${product.qtyPerUnit})` : ""}`);
-  else if (product.qtyPerUnit) lines.push(`شحال في الوحدة: ${product.qtyPerUnit}`);
+  if (sellDetailsAsked(unit)) {
+    const sell = product.sellBy ? label(LABELS.sellBy, product.sellBy) : "";
+    if (sell) lines.push(`يتباع بـ: ${sell}${product.qtyPerUnit ? ` (${product.qtyPerUnit})` : ""}`);
+    else if (product.qtyPerUnit) lines.push(`شحال في الوحدة: ${product.qtyPerUnit}`);
+  }
   const wholesale = parsePrice(product.wholesalePrice);
   if (wholesale) lines.push(`سعر الجملة: ${wholesale} دج${product.wholesaleMin ? ` (أقل كمية: ${product.wholesaleMin})` : ""}`);
   else if (product.wholesaleMin) lines.push(`أقل كمية للجملة: ${product.wholesaleMin}`);
@@ -258,7 +271,7 @@ export function mapIntakeProduct(product: IntakeProduct, context: MapContext = {
   const price = parsePrice(product.price);
   const place = product.places.map((id) => label(LABELS.place, id));
   const suitable = [place.length ? `يتحط في: ${place.join(SEP)}` : "", product.forWhom?.trim() ?? ""].filter(Boolean);
-  const length = dimsCm(product.length, product.width);
+  const length = dimsCm(sizeAsked(product.priceUnit) === "width" ? undefined : product.length, product.width);
   const landing = product.landingUrl?.trim() ?? "";
 
   return {

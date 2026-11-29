@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { sharedColourCodes } from "@/lib/catalog/intake/client/colours";
 import { heldCounts, photoCount, splitReady } from "@/lib/catalog/intake/client/completeness";
 import { needsSending } from "@/lib/catalog/intake/client/state";
 import type { PhoneProduct } from "@/lib/catalog/intake/client/types";
@@ -50,7 +51,6 @@ function Rows({ rows }: { rows: SendRow[] }) {
         <li key={r.id} data-status={r.status}>
           <b>{r.name || t("card.unnamed")}</b>
           <span>{t(`send.res.${r.status}` as MessageKey)}</span>
-          {r.code && <code>{t("send.code", { code: r.code })}</code>}
         </li>
       ))}
     </ul>
@@ -59,13 +59,17 @@ function Rows({ rows }: { rows: SendRow[] }) {
 
 /** The send card: what is ready, the button, live progress, and what happened. */
 export function SendCard({ items }: { items: PhoneProduct[] }) {
-  const { t, store } = useForm();
+  const { t, lang, store } = useForm();
   const { ui, start, stop, reset } = useSend();
   const online = useOnline();
   const { ready, held } = splitReady(items, store.missing);
   const toSend = ready.filter(needsSending);
   const photos = items.reduce((n, p) => n + photoCount(p), 0);
   const running = ui.kind === "running";
+  // Said before the send, never blocking: one colour code in two products leaves the bot unable to tell which one a buyer means.
+  const shared = sharedColourCodes(items)
+    .map((s) => `${s.code} (${s.products.map((name) => `«${name || t("card.unnamed")}»`).join(lang === "ar" ? " و" : " et ")})`)
+    .join(lang === "ar" ? "، " : ", ");
   const prog = running ? ui.progress : null;
   const pct = prog?.phase === "uploading" && prog.total ? Math.round((prog.done / prog.total) * 100) : prog?.phase === "submitting" ? 100 : 0;
 
@@ -111,6 +115,12 @@ export function SendCard({ items }: { items: PhoneProduct[] }) {
           <button type="button" className="ci-btn ci-dk2" onClick={stop}>
             {t("send.stop")}
           </button>
+        </div>
+      )}
+
+      {!running && shared && (
+        <div className="ci-alert" role="status">
+          <p>{t("send.sharedCodes", { list: shared })}</p>
         </div>
       )}
 

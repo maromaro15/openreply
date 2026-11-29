@@ -87,7 +87,6 @@
 .ci-cbody { display: flex; flex-direction: column; gap: 3px; min-inline-size: 0; }
 .ci-cname { font-weight: 700; overflow-wrap: anywhere; }
 .ci-pills { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.ci-ccode { font-family: var(--ci-mono); font-size: 12px; color: var(--ci-mute); }
 .ci-cmeta { color: var(--ci-mute); font-size: 13px; }
 .ci-cmiss { color: var(--ci-miss); font-size: 13px; }
 .ci-cheld { color: var(--ci-bad); font-size: 13px; font-weight: 600; }
@@ -169,6 +168,8 @@
 .ci-sel { appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230b0b0c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-size: 18px; background-position: right 12px center; padding-inline-end: 38px; }
 .ci[dir="rtl"] .ci-sel { background-position: left 12px center; }
 .ci-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+/* The price row: the unit's name is long ("بالمتر (نقصّو للزبون)") and must read whole on a 360px phone, so the two fields stack. */
+.ci-two-unit { grid-template-columns: 1fr; }
 .ci-two > div { display: flex; flex-direction: column; gap: 6px; min-inline-size: 0; }
 .ci-numw { position: relative; }
 .ci-numw .ci-in { padding-inline-end: 44px; }
@@ -186,7 +187,6 @@
 .ci-chip.ci-sug { background: var(--ci-tint); border-color: transparent; }
 .ci-addrow { display: grid; grid-template-columns: 1fr auto auto; gap: 6px; margin-block-start: 6px; }
 .ci-code { text-align: center; font-weight: 700; letter-spacing: 0.03em; }
-.ci-sentcode { font-family: var(--ci-mono); font-size: 13px; color: var(--ci-ok); font-weight: 700; }
 .ci-warn { color: var(--ci-bad); font-weight: 600; font-size: 14px; }
 .ci-xbtn { inline-size: 44px; block-size: 44px; border: 0; background: transparent; display: grid; place-items: center; border-radius: 50%; color: var(--ci-mute); }
 .ci-faqs { display: flex; flex-direction: column; gap: 10px; margin-block-end: 8px; }

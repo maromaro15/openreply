@@ -670,6 +670,31 @@ describe.skipIf(!databaseUrl)("The catalog link on PostgreSQL", () => {
 
   // ─── Approved cards are never overwritten ─────────────────────────────────
 
+  describe("a colour code that another product of the brand holds", () => {
+    it("is said to the reviewer in the note, never to the phone, and a card never names itself", async () => {
+      const [p1, p2] = [await photo(tokens.A, "#a1a1a1"), await photo(tokens.A, "#b2b2b2")];
+      const first = item(`s${rnd()}`, [p1], { colours: [{ code: "CLR-551", name: "أسود", photos: [] }] });
+      const second = item(`s${rnd()}`, [p2], { colours: [{ code: "clr 551", photos: [] }, { code: "CLR-552", photos: [] }] });
+      await send(tokens.A, [first]);
+      const sent = await send(tokens.A, [second]);
+      // The same card again: its own draft is not "another product".
+      await send(tokens.A, [{ ...second, name: "Renamed" }]);
+      expect(sent.body.results.map((result) => Object.keys(result).sort())).toEqual([["clientId", "code", "status"]]);
+
+      const noteOf = async (clientId: unknown) =>
+        (
+          await state.db.product.findFirstOrThrow({
+            where: { workspaceId: ids.brandA, sourceRef: { endsWith: `:${String(clientId)}` } },
+            select: { sourceNote: true },
+          })
+        ).sourceNote ?? "";
+      expect(await noteOf(first.clientId)).not.toContain("نفس كود اللون");
+      expect((await noteOf(second.clientId)).split("\n").filter((line) => line.startsWith("نفس كود اللون"))).toEqual([
+        `نفس كود اللون في منتوج آخر: CLR-551 («${String(first.name)}»)`,
+      ]);
+    });
+  });
+
   describe("a card that was approved", () => {
     async function approvedCard(extra: Item = {}) {
       const p = await photo(tokens.A, "#111111");

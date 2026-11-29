@@ -13,6 +13,6 @@ export default async function CatalogPage({ params }: { params: Promise<{ token:
   // What the phone keeps is named after the link's id, not its token: a new token for the same brand finds the work again.
   // A hash of the id, so the page never carries the id itself.
   const storageKey = createHash("sha256").update(link.linkId).digest("hex").slice(0, 16);
-  // Only what the form needs: the brand's name and its code prefix.
-  return <CatalogForm token={token} storageKey={storageKey} brandName={link.brandName} codePrefix={link.codePrefix} />;
+  // Only what the form needs: the brand's name. Product codes are the brand's own business and never reach the phone's screen.
+  return <CatalogForm token={token} storageKey={storageKey} brandName={link.brandName} />;
 }

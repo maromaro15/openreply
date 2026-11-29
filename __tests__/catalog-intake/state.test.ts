@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { otherHolderOf, sharedColourCodes } from "@/lib/catalog/intake/client/colours";
 import { heldReason, completeness, missingEssentials, photoCount, splitReady } from "@/lib/catalog/intake/client/completeness";
 import { codePlaceholder, incCode, parseColourPaste, suggestCode } from "@/lib/catalog/intake/client/codes";
 import { hashString, randomId } from "@/lib/catalog/intake/client/ids";
@@ -118,6 +119,24 @@ describe("changed since sent", () => {
   });
 });
 
+describe("the same colour code in two products", () => {
+  const colour = (code: string) => ({ id: code, code, name: "", hex: "", swatch: "", photos: [] });
+  const items = [
+    { id: "a", name: "ورق الجدران", colours: [colour("8801"), colour("8805")] },
+    { id: "b", name: " ", colours: [colour("88-01"), colour("")] },
+    { id: "c", name: "Sol", colours: [colour("9000")] },
+  ];
+  it("is found the way the bot compares codes, with the products that hold it", () => {
+    expect(sharedColourCodes(items)).toEqual([{ code: "8801", products: ["ورق الجدران", ""] }]);
+    expect(sharedColourCodes([items[0], items[2]])).toEqual([]);
+  });
+  it("names the other product while a colour is typed, never the product itself", () => {
+    expect(otherHolderOf(items, "b", "٨٨٠١")).toBe("ورق الجدران");
+    expect(otherHolderOf(items, "a", "8805")).toBeNull();
+    expect(otherHolderOf(items, "c", " ")).toBeNull();
+  });
+});
+
 describe("completeness", () => {
   it("counts the ten essentials", () => {
     const { product } = addProduct(emptyState(), "aaaaaaaa");
@@ -128,7 +147,7 @@ describe("completeness", () => {
       name: "A",
       photos: ["p"],
       price: "5",
-      priceUnit: "sqm",
+      priceUnit: "roll",
       length: { value: "3", unit: "m" as const },
       width: { value: "1", unit: "m" as const },
       availability: "in_stock",
@@ -139,6 +158,15 @@ describe("completeness", () => {
     expect(completeness(full)).toBe(100);
     expect(completeness({ ...full, singleColour: false })).toBe(90);
     expect(completeness({ ...full, singleColour: false, colours: [{ id: "c", code: "", name: "beige", hex: "", swatch: "", photos: [] }] })).toBe(100);
+  });
+  it("asks for the size by what the price is for", () => {
+    const { product } = addProduct(emptyState(), "aaaaaaaa");
+    const sizes = (priceUnit: string) => missingEssentials({ ...product, priceUnit }).filter((k) => k === "length" || k === "width");
+    expect(sizes("roll")).toEqual(["length", "width"]);
+    // By the metre the shop cuts the length; by the square metre the size is optional.
+    expect(sizes("linear_m")).toEqual(["width"]);
+    expect(sizes("sqm")).toEqual([]);
+    expect(completeness({ ...product, priceUnit: "sqm" })).toBe(13);
   });
   it("requires a name and a photo to send, the rest is advisory", () => {
     const { product } = addProduct(emptyState(), "aaaaaaaa");
