@@ -103,6 +103,8 @@ export interface WorkspaceSummary {
   instagramAccounts: number;
   activeCampaigns: number;
   members: number;
+  /** Drafts sent through the brand's catalog link that wait for review. */
+  catalogPending: number;
   needsHuman: number;
   needsHumanByCategory: Partial<Record<HandoffCategory, number>>;
   lastActivityAt: Date | null;
@@ -114,6 +116,7 @@ function emptySummary(): WorkspaceSummary {
     instagramAccounts: 0,
     activeCampaigns: 0,
     members: 0,
+    catalogPending: 0,
     needsHuman: 0,
     needsHumanByCategory: {},
     lastActivityAt: null,
@@ -132,7 +135,7 @@ export async function getWorkspaceSummaries(
   if (workspaceIds.length === 0) return summaries;
 
   const inWorkspaces = { workspaceId: { in: workspaceIds } };
-  const [pages, instagram, campaigns, members, handoffs, activity] = await Promise.all([
+  const [pages, instagram, campaigns, members, handoffs, activity, catalogDrafts] = await Promise.all([
     prisma.facebookPage.groupBy({
       by: ["workspaceId"],
       where: { ...inWorkspaces, status: { not: "DISCONNECTED" } },
@@ -163,6 +166,11 @@ export async function getWorkspaceSummaries(
       where: inWorkspaces,
       _max: { lastMessageAt: true },
     }),
+    prisma.product.groupBy({
+      by: ["workspaceId"],
+      where: { ...inWorkspaces, status: "DRAFT", source: "CATALOG_LINK" },
+      _count: { _all: true },
+    }),
   ]);
 
   for (const row of pages) summaries[row.workspaceId].facebookPages = row._count._all;
@@ -177,6 +185,7 @@ export async function getWorkspaceSummaries(
       (summary.needsHumanByCategory[category] ?? 0) + row._count._all;
   }
   for (const row of activity) summaries[row.workspaceId].lastActivityAt = row._max.lastMessageAt;
+  for (const row of catalogDrafts) summaries[row.workspaceId].catalogPending = row._count._all;
 
   // A stable order for the UI: the categories as declared, then nothing else.
   for (const summary of Object.values(summaries)) {

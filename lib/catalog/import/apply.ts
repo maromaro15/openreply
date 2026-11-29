@@ -287,7 +287,9 @@ export function mergeUpdate(existing: ProductDetail, fromFile: ProductInput, pre
   }
 
   // An import is a person's decision: a draft becomes live, nothing else changes state.
-  merged.status = existing.status === "DRAFT" ? "ACTIVE" : existing.status;
+  // Except a draft from the catalog link: the shop owner's words wait for the
+  // brand's own review, and a file that reuses its code may fill it, not publish it.
+  merged.status = existing.status === "DRAFT" && existing.source !== "CATALOG_LINK" ? "ACTIVE" : existing.status;
   return merged;
 }
 

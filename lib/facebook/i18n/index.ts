@@ -74,6 +74,7 @@ export function moduleTitle(pathname: string): FbStaticKey | null {
   if (under("/facebook/stats")) return "Statistics";
   if (under("/facebook/products/attributes")) return "Product attributes";
   if (under("/facebook/products/import")) return "Import products";
+  if (pathname === "/facebook/products/review") return "Review products";
   if (pathname === "/facebook/products/new") return "New product";
   if (pathname.startsWith("/facebook/products/")) return "Product card";
   if (pathname === "/facebook/products") return "Products";

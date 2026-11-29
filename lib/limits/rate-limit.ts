@@ -15,17 +15,25 @@ export const HOUR_SECONDS = 3600;
 // wait is bounded here.
 const REDIS_TIMEOUT_MS = 1500;
 
-export type Quota = { allowed: boolean; retryAfter: number };
+export type Quota = {
+  allowed: boolean;
+  retryAfter: number;
+  /** Redis did not answer: `allowed` is then whatever `failClosed` chose. */
+  unavailable?: boolean;
+};
 
 /**
  * Count one use of `scope` by the workspace. Redis being down allows the
- * call (the feature must keep working), and says so in the log.
+ * call (the feature must keep working), and says so in the log. A public
+ * route that must not be open while its counter is down passes `failClosed`:
+ * then the call is refused and `unavailable` is set.
  */
 export async function takeWorkspaceQuota(
   scope: string,
   workspaceId: string,
   max: number,
-  windowSeconds: number = HOUR_SECONDS
+  windowSeconds: number = HOUR_SECONDS,
+  failClosed = false
 ): Promise<Quota> {
   const now = Date.now();
   const window = Math.floor(now / (windowSeconds * 1000));
@@ -44,8 +52,11 @@ export async function takeWorkspaceQuota(
     const retryAfter = Math.max(1, Math.ceil(((window + 1) * windowSeconds * 1000 - now) / 1000));
     return { allowed: count <= max, retryAfter };
   } catch (error) {
-    console.error(`[limits] ${scope} counter unavailable, allowing:`, error instanceof Error ? error.message : error);
-    return { allowed: true, retryAfter: 0 };
+    console.error(
+      `[limits] ${scope} counter unavailable, ${failClosed ? "refusing" : "allowing"}:`,
+      error instanceof Error ? error.message : error
+    );
+    return { allowed: !failClosed, retryAfter: 0, unavailable: true };
   } finally {
     if (timer) clearTimeout(timer);
   }

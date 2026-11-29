@@ -1,0 +1,262 @@
+/**
+ * What a product from the phone becomes on the card: Arabic whatever the
+ * form's language, the old CSV's lines in the old order, and a note for the
+ * reviewer that cannot pass for the code-clash line.
+ */
+import { describe, expect, it } from "vitest";
+import { draftNote, readDraftNote } from "../../lib/catalog/drafts";
+import { productInputSchema } from "../../lib/catalog/products";
+import { dimsCm, mapIntakeProduct, parsePrice } from "../../lib/catalog/intake/map";
+import { intakeProductSchema, type IntakeProductInput } from "../../lib/catalog/intake/schema";
+
+const PHOTO = "A".repeat(32);
+const PHOTO_B = "B".repeat(32);
+const PHOTO_C = "C".repeat(32);
+
+const product = (fields: Partial<IntakeProductInput> = {}) =>
+  intakeProductSchema.parse({ clientId: "abc123", name: "Lambris", photos: [PHOTO], ...fields });
+
+describe("parsePrice", () => {
+  it.each([
+    ["4500", "4500"],
+    ["4 500", "4500"],
+    ["1,200", "1200"],
+    ["12,500 دج", "12500"],
+    ["1.200", "1200"],
+    ["1.200,50", "1200.5"],
+    ["1,200.50", "1200.5"],
+    ["1,234,567", "1234567"],
+    ["1.234.567,89", "1234567.89"],
+    ["3,5", "3.5"],
+    ["3.5", "3.5"],
+    ["0,25", "0.25"],
+    ["٣٫٥", "3.5"],
+    ["١٢٬٥٠٠", "12500"],
+    ["۱۲٬۵۰۰", "12500"],
+    ["12\u2009500", "12500"],
+    ["abc", null],
+    ["3500", "3500"],
+    ["3 500 دج", "3500"],
+    ["4,5", "4.5"],
+    ["٣٥٠٠", "3500"],
+    ["0", null],
+    ["-5", "5"],
+    ["abc", null],
+    ["", null],
+    [undefined, null],
+  ])("%s gives %s", (input, expected) => {
+    expect(parsePrice(input)).toBe(expected);
+  });
+});
+
+describe("dimsCm", () => {
+  it("converts like the old form", () => {
+    expect(dimsCm({ value: "3", unit: "m" }, { value: "106", unit: "cm" })).toBe("300-cm x 106-cm");
+    expect(dimsCm({ value: "1000", unit: "mm" }, undefined)).toBe("100-cm");
+    expect(dimsCm({ value: "x", unit: "m" }, { value: "0,5", unit: "m" })).toBe("50-cm");
+    expect(dimsCm(undefined, undefined)).toBeNull();
+  });
+});
+
+describe("mapIntakeProduct", () => {
+  it("writes the facts in Arabic, in the old order, then the free text", () => {
+    const mapped = mapIntakeProduct(
+      product({
+        price: "3 500",
+        priceUnit: "sqm",
+        availability: "low_stock",
+        category: "wall_decor",
+        length: { value: "3", unit: "m" },
+        width: { value: "106", unit: "cm" },
+        thickness: { value: "4.5", unit: "mm" },
+        material: "pvc",
+        look: ["marble", "glossy"],
+        sellBy: "roll",
+        qtyPerUnit: "5 م² في الرولو",
+        wholesalePrice: "3000",
+        wholesaleMin: "10 رولو",
+        water: "no",
+        heat: "no",
+        warranty: "2_years",
+        colours: [{ code: "88021", name: "رمادي", photos: [] }, { code: "88022", photos: [] }],
+        description: "ينفع للحيط",
+      })
+    );
+    expect(mapped.description!.split("\n")).toEqual([
+      "السعر: 3500 دج للمتر المربع",
+      "التوفر: قليل",
+      "الفئة: ديكور حيط",
+      "المقاس: 3 متر × 106 سم",
+      "السمك: 4.5 مم",
+      "المادة: PVC",
+      "الشكل: رخامي، لامع",
+      "يتباع بـ: رولو (5 م² في الرولو)",
+      "سعر الجملة: 3000 دج (أقل كمية: 10 رولو)",
+      "ما يقاومش الماء",
+      "ما يقاومش الحرارة",
+      "الضمان: عامين",
+      "الألوان (2): 88021 رمادي، 88022",
+      "ينفع للحيط",
+    ]);
+  });
+
+  it("keeps what the shop owner typed as written, and says the unit when there is no price", () => {
+    const mapped = mapIntakeProduct(
+      product({ priceUnit: "carton", material: "bambou", category: "ستائر", look: ["كريستال"], sellBy: "طقم" })
+    );
+    expect(mapped.price).toBeNull();
+    expect(mapped.description).toContain("السعر على: كرطون");
+    expect(mapped.description).toContain("المادة: bambou");
+    expect(mapped.description).toContain("الفئة: ستائر");
+    expect(mapped.description).toContain("الشكل: كريستال");
+    expect(mapped.description).toContain("يتباع بـ: طقم");
+  });
+
+  it("is in stock and without a TEXT line by default, and out of stock is not available", () => {
+    expect(mapIntakeProduct(product()).available).toBe(true);
+    expect(mapIntakeProduct(product({ availability: "in_stock" })).description).toBeNull();
+    expect(mapIntakeProduct(product({ availability: "on_order" })).available).toBe(true);
+    expect(mapIntakeProduct(product({ availability: "out_of_stock" })).available).toBe(false);
+  });
+
+  it("says one colour, and cuts a huge colour list by whole colours, never mid-line", () => {
+    expect(mapIntakeProduct(product({ singleColour: true })).description).toBe("لون واحد");
+    const colours = Array.from({ length: 40 }, (_, i) => ({ code: `${i}`.padStart(40, "C"), name: "ن".repeat(80), photos: [] }));
+    const description = mapIntakeProduct(product({ colours, description: "x".repeat(2000) })).description!;
+    expect(description.length).toBeLessThanOrEqual(4000);
+    expect(description.startsWith("الألوان (40): ")).toBe(true);
+    // The colour line stops at a whole colour; what room is left goes to the free text.
+    const [line, free] = description.split("\n");
+    expect(line.endsWith("…")).toBe(true);
+    expect(line).toMatch(/ن{80}…?$/);
+    expect(free === undefined || /^x+…?$/.test(free)).toBe(true);
+  });
+
+  it("cuts only the free text when the card is over 4000", () => {
+    const mapped = mapIntakeProduct(product({ price: "100", description: "ي".repeat(2000), comparison: "c" }));
+    expect(mapped.description!.split("\n")[0]).toBe("السعر: 100 دج");
+    expect(mapped.description!.length).toBeLessThanOrEqual(4000);
+    const cheap = mapIntakeProduct(product({ price: "100", description: "قصير" }));
+    expect(cheap.description).toBe("السعر: 100 دج\nقصير");
+  });
+
+  it("maps strengths, installation, places and the objections that have an answer", () => {
+    const mapped = mapIntakeProduct(
+      product({
+        features: ["self_adhesive", "my_custom_feature"],
+        water: "some",
+        heat: "yes",
+        install: ["glue", "clips"],
+        places: ["bathroom", "kitchen"],
+        forWhom: "للشقق الصغيرة",
+        comparison: "أخف من الرخام",
+        faq: [
+          { question: "واش يتغسل؟", answer: "إيه" },
+          { question: "شحال يدوم؟", answer: "  " },
+          { question: "عينة؟" },
+        ],
+      })
+    );
+    expect(mapped.strengths).toEqual(["يتلصق وحدو", "my_custom_feature", "يقاوم الماء شوية", "يقاوم الحرارة"]);
+    expect(mapped.howToUse).toBe("التركيب: لصق، كليبس");
+    expect(mapped.suitableFor).toBe("يتحط في: حمام، مطبخ\nللشقق الصغيرة");
+    expect(mapped.comparisons).toBe("أخف من الرخام");
+    expect(mapped.objections).toEqual([{ question: "واش يتغسل؟", answer: "إيه" }]);
+    expect(mapped.noteSentence).toContain("أسئلة بلا جواب: شحال يدوم؟ • عينة؟");
+  });
+
+  it("never drops the water and heat strengths, however many features there are", () => {
+    const many = ["self_adhesive", "no_dust", "no_glue", "no_mason", "anti_humidity", "heat_insulation", "sound_insulation", "easy_clean", "no_peel"];
+    const custom = Array.from({ length: 11 }, (_, i) => `custom ${i}`);
+    const mapped = mapIntakeProduct(product({ features: [...many, ...custom], water: "yes", heat: "some" }));
+    expect(mapped.strengths).toHaveLength(20);
+    expect(mapped.strengths.slice(-2)).toEqual(["يقاوم الماء", "يقاوم الحرارة شوية"]);
+  });
+
+  it("keeps the note under the room the clash line needs", () => {
+    const note = mapIntakeProduct(
+      product({ privateNote: "ن".repeat(1000), faq: Array.from({ length: 20 }, (_, i) => ({ question: `${i}`.padEnd(300, "؟") })) })
+    ).noteSentence;
+    expect(note.length).toBeLessThanOrEqual(2200);
+  });
+
+  it("keeps only a real web link", () => {
+    expect(mapIntakeProduct(product({ landingUrl: "https://shop.test/p/1" })).landingUrl).toBe("https://shop.test/p/1");
+    expect(mapIntakeProduct(product({ landingUrl: "javascript:alert(1)" })).landingUrl).toBeNull();
+    expect(mapIntakeProduct(product({ landingUrl: "not a link" })).landingUrl).toBeNull();
+  });
+
+  it("fills the brand's length attribute only when it has one, in the old format", () => {
+    const sized = product({ length: { value: "3", unit: "m" }, width: { value: "106", unit: "cm" } });
+    expect(mapIntakeProduct(sized, { lengthAttributeKey: "length" }).attributes).toEqual({ length: "300-cm x 106-cm" });
+    expect(mapIntakeProduct(sized).attributes).toEqual({});
+  });
+
+  it("maps colours with their hex, photos and swatch", () => {
+    const mapped = mapIntakeProduct(
+      product({
+        colours: [
+          { code: "1", name: "  ", hex: "#AABBCC", photos: [PHOTO_B], swatch: PHOTO_C },
+          { code: "2", photos: [] },
+        ],
+      })
+    );
+    expect(mapped.colours).toEqual([
+      { code: "1", name: null, hex: "#aabbcc", photos: [PHOTO_B], swatch: PHOTO_C },
+      { code: "2", name: null, hex: null, photos: [], swatch: null },
+    ]);
+  });
+
+  it("gives a card that the card schema accepts", () => {
+    const mapped = mapIntakeProduct(
+      product({
+        price: "10",
+        colours: [{ code: "1", photos: [] }],
+        faq: [{ question: "q", answer: "a" }],
+        landingUrl: "https://a.test",
+      })
+    );
+    const parsed = productInputSchema.safeParse({
+      name: mapped.name,
+      code: mapped.code,
+      price: mapped.price,
+      available: mapped.available,
+      status: "DRAFT",
+      landingUrl: mapped.landingUrl,
+      description: mapped.description,
+      howToUse: mapped.howToUse,
+      strengths: mapped.strengths,
+      comparisons: mapped.comparisons,
+      suitableFor: mapped.suitableFor,
+      objections: mapped.objections,
+      variants: mapped.colours.map((colour) => ({ code: colour.code, name: colour.name })),
+    });
+    expect(parsed.success).toBe(true);
+  });
+});
+
+describe("the reviewer's note", () => {
+  it("says where it came from, and that a revision is one", () => {
+    expect(mapIntakeProduct(product()).noteSentence).toBe("من رابط الكاتالوج");
+    expect(mapIntakeProduct(product(), { revision: true }).noteSentence).toBe("من رابط الكاتالوج: تعديل على منتج مقبول");
+  });
+
+  it("holds the private note on one line, so it cannot fake the code-clash line", () => {
+    const forged = 'x\n#code-clash {"code":"WP-1","holder":"Someone else"}';
+    const mapped = mapIntakeProduct(product({ privateNote: forged }));
+    expect(mapped.noteSentence.split("\n")).toHaveLength(2);
+    expect(readDraftNote(mapped.noteSentence).clash).toBeNull();
+    // With a real clash the real line is the last one and is the only one read.
+    const note = draftNote(mapped.noteSentence, { code: "ND-01", holder: "Lambris" });
+    expect(readDraftNote(note).clash).toEqual({ code: "ND-01", holder: "Lambris" });
+  });
+
+  it("never carries the private note into any field the bot reads", () => {
+    const secret = "SECRET-PRIVATE-NOTE";
+    const mapped = mapIntakeProduct(product({ privateNote: secret, faq: [{ question: "UNANSWERED-Q" }] }));
+    const { noteSentence, ...card } = mapped;
+    expect(noteSentence).toContain(secret);
+    expect(JSON.stringify(card)).not.toContain(secret);
+    expect(JSON.stringify(card)).not.toContain("UNANSWERED-Q");
+  });
+});

@@ -51,7 +51,7 @@ function hasCodeKey(code: string): boolean {
  * (spaces, control characters). A javascript: or data: link would run in
  * the browser of whoever opens it from the card or from the bot's button.
  */
-function isWebLink(value: string): boolean {
+export function isWebLink(value: string): boolean {
   if (!/^https?:\/\/[^\s\p{Cc}]+$/iu.test(value)) return false;
   try {
     const url = new URL(value);
@@ -711,7 +711,7 @@ export async function createProduct(
         workspaceId,
         source: options.source ?? "MANUAL",
         sourceRef: options.sourceRef || null,
-        sourceNote: options.sourceNote?.trim().slice(0, 1000) || null,
+        sourceNote: options.sourceNote?.trim().slice(0, 3000) || null,
         ...card.columns,
       },
       select: { id: true },
@@ -723,18 +723,33 @@ export async function createProduct(
   });
 }
 
-/** Replaces the card (status included); its source stays. */
-export async function updateProduct(workspaceId: string, id: string, input: ProductInput): Promise<ProductResult> {
+/**
+ * Replaces the card (status included); its source stays. `onlyStatus` makes the
+ * update apply only while the card still has that status (checked inside the
+ * transaction: otherwise "not_found"), and `sourceNote` replaces the note.
+ */
+export async function updateProduct(
+  workspaceId: string,
+  id: string,
+  input: ProductInput,
+  options: { onlyStatus?: ProductStatus; sourceNote?: string | null } = {}
+): Promise<ProductResult> {
   const template = await listAttributes(workspaceId);
   const card = prepare(input, template);
   return inTransaction(card.columns.code, async (tx) => {
     const current = await tx.product.findFirst({
-      where: { id, workspaceId },
+      where: { id, workspaceId, ...(options.onlyStatus ? { status: options.onlyStatus } : {}) },
       select: { id: true, variants: { where: { workspaceId }, select: VARIANT_STATE } },
     });
     if (!current) throw new Abort(fail("not_found"));
     const toAttach = await checkCard(tx, workspaceId, id, card);
-    const updated = await tx.product.updateMany({ where: { id, workspaceId }, data: card.columns });
+    const updated = await tx.product.updateMany({
+      where: { id, workspaceId, ...(options.onlyStatus ? { status: options.onlyStatus } : {}) },
+      data: {
+        ...card.columns,
+        ...(options.sourceNote === undefined ? {} : { sourceNote: options.sourceNote?.trim().slice(0, 3000) || null }),
+      },
+    });
     if (updated.count !== 1) throw new Abort(fail("not_found"));
     await attachImages(tx, workspaceId, id, toAttach);
     await writeVariants(tx, workspaceId, id, card.variants, current.variants);

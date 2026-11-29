@@ -7,10 +7,11 @@
 import { use, useEffect, useState } from "react";
 import Link from "next/link";
 import { translateReason, type FbStaticKey } from "@/lib/facebook/i18n";
+import { countLabel } from "@/components/facebook/catalog-review-helpers";
 import { useFbI18n } from "@/lib/facebook/i18n/client";
 
 type Status = "ACTIVE" | "DRAFT" | "ARCHIVED";
-type Source = "MANUAL" | "IMPORT" | "POST" | "CONVERSATION" | "INTERVIEW";
+type Source = "MANUAL" | "IMPORT" | "POST" | "CONVERSATION" | "INTERVIEW" | "CATALOG_LINK";
 type Filter = "ALL" | Status;
 type Summary = {
   id: string;
@@ -37,6 +38,7 @@ const SOURCES: Record<Exclude<Source, "MANUAL">, FbStaticKey> = {
   POST: "From a post",
   CONVERSATION: "From conversations",
   INTERVIEW: "From a voice interview",
+  CATALOG_LINK: "Catalog link",
 };
 
 const SEARCH_DELAY_MS = 300;
@@ -71,7 +73,7 @@ export default function ProductsPage({ searchParams }: { searchParams: Promise<{
   const [reloadKey, setReloadKey] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [draftCount, setDraftCount] = useState<{ count: number; more: boolean } | null>(null);
+  const [draftCount, setDraftCount] = useState<{ count: number; more: boolean; fromLink: number } | null>(null);
 
   // The search runs once the person stops typing.
   useEffect(() => {
@@ -107,7 +109,12 @@ export default function ProductsPage({ searchParams }: { searchParams: Promise<{
       .then((response) => response.json())
       .then((payload) => {
         if (!cancelled && payload?.success) {
-          setDraftCount({ count: payload.data.products.length, more: payload.data.nextCursor !== null });
+          const drafts = payload.data.products as Summary[];
+          setDraftCount({
+            count: drafts.length,
+            more: payload.data.nextCursor !== null,
+            fromLink: drafts.filter((draft) => draft.source === "CATALOG_LINK").length,
+          });
         }
       })
       .catch(() => {
@@ -195,6 +202,17 @@ export default function ProductsPage({ searchParams }: { searchParams: Promise<{
           )}
         </div>
       </div>
+
+      {draftCount && draftCount.fromLink > 0 && (
+        <Link
+          href="/facebook/products/review"
+          className="block rounded border border-warning/40 bg-warning/10 p-3 text-sm font-medium text-foreground hover:bg-warning/15"
+        >
+          {t("{count} products from the catalog link are waiting for review", {
+            count: countLabel(draftCount.fromLink, draftCount.more),
+          })}
+        </Link>
+      )}
 
       <div className="flex flex-wrap items-center gap-3">
         <input

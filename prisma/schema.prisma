@@ -981,6 +981,8 @@ enum ProductSource {
   POST
   CONVERSATION
   INTERVIEW
+  /// Sent by the shop owner through the brand's public catalog link.
+  CATALOG_LINK
 }
 
 /// One of a brand's own product attributes (thickness, material, water resistance...).
@@ -1063,12 +1065,15 @@ model ProductVariant {
   /// When it differs from the product's price.
   price       String?
   imageId     String?
+  /// The colour picked in the catalog form's studio, "#rrggbb".
+  hex         String?
   sortOrder   Int      @default(0)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
   product Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
-  image   ProductImage? @relation(fields: [imageId], references: [id], onDelete: SetNull)
+  image   ProductImage? @relation("VariantImage", fields: [imageId], references: [id], onDelete: SetNull)
+  photos  ProductImage[] @relation("VariantPhotos")
 
   @@unique([productId, codeKey])
   @@index([workspaceId, codeKey])
@@ -1089,13 +1094,35 @@ model ProductImage {
   sha256      String
   data        Bytes
   fileName    String?
+  /// A colour's own photo (it stays an ordinary image of the product too). Cleared when the colour goes.
+  variantId   String?
   createdAt   DateTime @default(now())
 
   product   Product?         @relation("ProductImages", fields: [productId], references: [id], onDelete: Cascade)
   mainOf    Product[]        @relation("ProductMainImage")
-  variantOf ProductVariant[]
+  variantOf ProductVariant[] @relation("VariantImage")
+  variant   ProductVariant?  @relation("VariantPhotos", fields: [variantId], references: [id], onDelete: SetNull)
 
   @@index([workspaceId, productId])
+  @@index([variantId])
+}
+
+/// One public form link per brand (/catalog/<token>). The token itself is never stored in the clear.
+/// Like the other catalog models it carries a plain workspaceId, with no relation.
+model CatalogLink {
+  id              String    @id @default(cuid())
+  workspaceId     String    @unique
+  /// SHA-256 (hex) of the token: how a request finds its link.
+  tokenHash       String    @unique
+  /// The token, encrypted with encryptToken, so the owner can copy the link again.
+  tokenEncrypted  String
+  enabled         Boolean   @default(true)
+  /// Prefix of the codes the server gives products sent without one ("ND" gives ND-01).
+  codePrefix      String
+  createdByUserId String?
+  lastUsedAt      DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 }
 
 /// An alternative or close product the bot may suggest.

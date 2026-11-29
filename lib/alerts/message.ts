@@ -65,9 +65,21 @@ const COPY = {
   lastMessage: "آخر رسالة",
   open: "فتح المحادثة",
   attachment: "📎 مرفق",
+  catalogTitle: "📦 كاتالوج جديد",
+  catalogPending: "منتوج يستنى المراجعة",
+  catalogOpen: "راجع المنتوجات",
   testTitle: "🧪 تنبيه تجريبي من Amitec Reply",
   testNote: "إذا وصلك هذا، فالتنبيهات تعمل.",
 } as const;
+
+/** What the catalog-link alert says: a shop owner sent products that wait for review. */
+export interface CatalogAlertContent {
+  brandName: string;
+  /** Products created, updated or sent again for review by this send. */
+  count: number;
+  /** Absolute link to the review screen. */
+  link: string;
+}
 
 /** The inbox's marks for a message without text, with their names. A Map: the type is Meta's free text. */
 const ATTACHMENT_MARKS = new Map<string, string>([
@@ -202,6 +214,14 @@ function handoffView(content: AlertContent): AlertView {
   return { title: category === "ORDER_READY" ? COPY.orderTitle : COPY.title, lines };
 }
 
+function catalogView(content: CatalogAlertContent): AlertView {
+  return {
+    title: COPY.catalogTitle,
+    lines: [{ key: "brand", label: COPY.brand, value: nameValue(content.brandName) }],
+    note: `${Math.max(0, Math.trunc(content.count))} ${COPY.catalogPending}`,
+  };
+}
+
 function testView(brandName: string): AlertView {
   return {
     title: COPY.testTitle,
@@ -274,10 +294,10 @@ function emailSubject(...parts: string[]): string {
 const BUTTON_STYLE =
   "display:inline-block;padding:10px 20px;background-color:#18181b;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:bold;";
 
-function linkHtml(link: string): string[] {
+function linkHtml(link: string, openLabel: string): string[] {
   // Only a web address becomes a button; anything else is shown, not followed.
   const button = /^https?:\/\//i.test(link)
-    ? [`<p style="margin:24px 0 0;"><a href="${escapeHtml(link)}" style="${BUTTON_STYLE}">${escapeHtml(COPY.open)}</a></p>`]
+    ? [`<p style="margin:24px 0 0;"><a href="${escapeHtml(link)}" style="${BUTTON_STYLE}">${escapeHtml(openLabel)}</a></p>`]
     : [];
   return [
     ...button,
@@ -285,7 +305,7 @@ function linkHtml(link: string): string[] {
   ];
 }
 
-function emailHtml(view: AlertView, subject: string, link: string | null): string {
+function emailHtml(view: AlertView, subject: string, link: string | null, openLabel: string = COPY.open): string {
   return [
     "<!DOCTYPE html>",
     '<html dir="rtl" lang="ar">',
@@ -302,19 +322,19 @@ function emailHtml(view: AlertView, subject: string, link: string | null): strin
       ({ label, value }) => `<p style="margin:0 0 8px;"><b>${escapeHtml(label)}:</b> ${escapeHtml(value)}</p>`
     ),
     ...(view.note ? [`<p style="margin:16px 0 0;">${escapeHtml(view.note)}</p>`] : []),
-    ...(link ? linkHtml(link) : []),
+    ...(link ? linkHtml(link, openLabel) : []),
     "</div>",
     "</body>",
     "</html>",
   ].join("\n");
 }
 
-function emailText(view: AlertView, link: string | null): string {
+function emailText(view: AlertView, link: string | null, openLabel: string = COPY.open): string {
   return [
     view.title,
     ...view.lines.map(({ label, value }) => `${label}: ${value}`),
     ...(view.note ? [view.note] : []),
-    ...(link ? [`${COPY.open}: ${link}`] : []),
+    ...(link ? [`${openLabel}: ${link}`] : []),
   ].join("\n");
 }
 
@@ -323,6 +343,27 @@ export function buildEmailAlert(content: AlertContent): { subject: string; html:
   const mark = content.category === "ORDER_READY" ? "🛒" : "🔔";
   const subject = emailSubject(`${mark} ${valueOf(view, "category")}`, valueOf(view, "brand"), valueOf(view, "customer"));
   return { subject, html: emailHtml(view, subject, content.link), text: emailText(view, content.link) };
+}
+
+/** The catalog-link alert for Telegram: the review link is the button, or in the text when Telegram would refuse it. */
+export function buildCatalogTelegramAlert(content: CatalogAlertContent): {
+  html: string;
+  button: { text: string; url: string } | null;
+} {
+  const view = catalogView(content);
+  const button = isButtonUrl(content.link) ? { text: COPY.catalogOpen, url: content.link } : null;
+  if (!button) view.lines.push({ key: "link", label: COPY.catalogOpen, value: content.link });
+  return { html: telegramHtml(view), button };
+}
+
+export function buildCatalogEmailAlert(content: CatalogAlertContent): { subject: string; html: string; text: string } {
+  const view = catalogView(content);
+  const subject = emailSubject(COPY.catalogTitle, valueOf(view, "brand"));
+  return {
+    subject,
+    html: emailHtml(view, subject, content.link, COPY.catalogOpen),
+    text: emailText(view, content.link, COPY.catalogOpen),
+  };
 }
 
 /** The test alerts of the settings page: they only prove that a channel works. */

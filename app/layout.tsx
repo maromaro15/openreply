@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Analytics } from "@vercel/analytics/next";
+import { AppAnalytics } from "@/components/analytics";
 import { Google_Sans, Google_Sans_Code, Instrument_Serif, Noto_Sans_Arabic } from "next/font/google";
 import "./globals.css";
 
@@ -64,7 +64,7 @@ export default function RootLayout({
         style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
       >
         {children}
-        <Analytics />
+        <AppAnalytics />
       </body>
     </html>
   );

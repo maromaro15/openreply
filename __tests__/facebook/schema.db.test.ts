@@ -55,6 +55,8 @@ const NEW_TABLES = [
   "PostRead",
   "TelegramChatSeen",
   "TelegramCursor",
+  // The catalog link.
+  "CatalogLink",
 ].sort();
 
 function readMigration(name: string): string {

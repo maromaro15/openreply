@@ -12,7 +12,7 @@ import ProductSelect from "@/components/facebook/product-select";
 import { translateReason, type FbStaticKey } from "@/lib/facebook/i18n";
 import { useFbI18n } from "@/lib/facebook/i18n/client";
 
-type Source = "MANUAL" | "IMPORT" | "POST" | "CONVERSATION" | "INTERVIEW";
+type Source = "MANUAL" | "IMPORT" | "POST" | "CONVERSATION" | "INTERVIEW" | "CATALOG_LINK";
 type DraftInfo = {
   source: Source;
   sourceRef: string | null;
@@ -29,6 +29,7 @@ const SOURCES: Record<Exclude<Source, "MANUAL">, FbStaticKey> = {
   POST: "From a post",
   CONVERSATION: "From conversations",
   INTERVIEW: "From a voice interview",
+  CATALOG_LINK: "Catalog link",
 };
 
 type Decision = "approve" | "merge" | "reject";

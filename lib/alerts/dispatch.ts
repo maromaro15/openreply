@@ -17,12 +17,15 @@ import { isUniqueViolation } from "@/lib/facebook/conversations";
 import { ALERT_SEND_JOB, alertJobId, getFacebookQueue, type AlertSendJob } from "@/lib/facebook/queue";
 import { EmailError, sendAlertEmail } from "./email";
 import {
+  buildCatalogEmailAlert,
+  buildCatalogTelegramAlert,
   buildEmailAlert,
   buildTelegramAlert,
   buildTestEmailAlert,
   buildTestTelegramAlert,
   inboxLink,
   type AlertContent,
+  type CatalogAlertContent,
 } from "./message";
 import { recipientsForCategory } from "./routing";
 import { telegramBotToken } from "./settings";
@@ -41,21 +44,45 @@ export function alertBackoff(attemptsMade: number, err?: Error): number {
   return Math.min(BASE_DELAY_MS * 2 ** Math.max(0, attemptsMade - 1), MAX_DELAY_MS);
 }
 
-type Message =
+export type Message =
   | { kind: "handoff"; content: AlertContent }
+  | { kind: "catalog"; content: CatalogAlertContent }
   | { kind: "test"; brandName: string };
 
-/** Send one alert to one recipient. Throws TelegramError or EmailError. */
-async function deliver(workspaceId: string, recipient: AlertRecipient, message: Message): Promise<void> {
+/**
+ * Send one alert to one recipient, with the bot token of `workspaceId`.
+ * Throws TelegramError or EmailError. `timeoutMs` bounds each request (for
+ * callers that wait for the answer).
+ */
+export async function deliver(
+  workspaceId: string,
+  recipient: AlertRecipient,
+  message: Message,
+  options: { timeoutMs?: number } = {}
+): Promise<void> {
   if (recipient.channel === "TELEGRAM") {
     const token = await telegramBotToken(workspaceId);
     if (!token) throw new TelegramError("The Telegram bot is not set up for this brand.", "invalid_token");
-    const alert = message.kind === "test" ? buildTestTelegramAlert(message.brandName) : buildTelegramAlert(message.content);
-    await telegramSendMessage(token, { chatId: recipient.telegramChatId ?? "", html: alert.html, button: alert.button });
+    const alert =
+      message.kind === "test"
+        ? buildTestTelegramAlert(message.brandName)
+        : message.kind === "catalog"
+          ? buildCatalogTelegramAlert(message.content)
+          : buildTelegramAlert(message.content);
+    await telegramSendMessage(
+      token,
+      { chatId: recipient.telegramChatId ?? "", html: alert.html, button: alert.button },
+      options
+    );
     return;
   }
-  const alert = message.kind === "test" ? buildTestEmailAlert(message.brandName) : buildEmailAlert(message.content);
-  await sendAlertEmail({ to: recipient.email ?? "", subject: alert.subject, html: alert.html, text: alert.text });
+  const alert =
+    message.kind === "test"
+      ? buildTestEmailAlert(message.brandName)
+      : message.kind === "catalog"
+        ? buildCatalogEmailAlert(message.content)
+        : buildEmailAlert(message.content);
+  await sendAlertEmail({ to: recipient.email ?? "", subject: alert.subject, html: alert.html, text: alert.text }, options);
 }
 
 function errorKind(error: unknown): string | null {

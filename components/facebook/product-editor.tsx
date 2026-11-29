@@ -32,7 +32,7 @@ export type ImageRef = {
   fileName: string | null;
 };
 type Status = "ACTIVE" | "DRAFT" | "ARCHIVED";
-type Source = "MANUAL" | "IMPORT" | "POST" | "CONVERSATION" | "INTERVIEW";
+type Source = "MANUAL" | "IMPORT" | "POST" | "CONVERSATION" | "INTERVIEW" | "CATALOG_LINK";
 
 export type ProductDetail = {
   id: string;
@@ -100,6 +100,7 @@ const SOURCES: Record<Exclude<Source, "MANUAL">, FbStaticKey> = {
   POST: "From a post",
   CONVERSATION: "From conversations",
   INTERVIEW: "From a voice interview",
+  CATALOG_LINK: "Catalog link",
 };
 
 const IMAGE_ACCEPT = "image/jpeg,image/png,image/webp";

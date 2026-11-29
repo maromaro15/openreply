@@ -121,6 +121,16 @@ describe.skipIf(!databaseUrl)("agency brands on PostgreSQL", () => {
       lastMessageAt: new Date("2026-11-24T09:00:00Z"),
     });
 
+    // Drafts from the catalog link: only brand A's two waiting ones count. A live
+    // card from the link, a draft from a post and brand B's draft are not its.
+    const product = (workspaceId: string, name: string, status: "DRAFT" | "ACTIVE", source: "CATALOG_LINK" | "POST") =>
+      db.product.create({ data: { workspaceId, name, status, source } });
+    await product(ids.brandA, "Waiting 1", "DRAFT", "CATALOG_LINK");
+    await product(ids.brandA, "Waiting 2", "DRAFT", "CATALOG_LINK");
+    await product(ids.brandA, "Approved", "ACTIVE", "CATALOG_LINK");
+    await product(ids.brandA, "From a post", "DRAFT", "POST");
+    await product(ids.brandB, "Other brand", "DRAFT", "CATALOG_LINK");
+
     await db.workspaceInvitation.create({
       data: {
         workspaceId: ids.brandB,
@@ -189,6 +199,7 @@ describe.skipIf(!databaseUrl)("agency brands on PostgreSQL", () => {
       instagramAccounts: 0,
       activeCampaigns: 1,
       members: 2,
+      catalogPending: 2,
       needsHuman: 3,
       needsHumanByCategory: { WHOLESALE_ORDER: 1, COMPLAINT: 2 },
       lastActivityAt: new Date("2026-11-20T10:00:00Z"),
@@ -197,6 +208,7 @@ describe.skipIf(!databaseUrl)("agency brands on PostgreSQL", () => {
       facebookPages: 1,
       activeCampaigns: 0,
       members: 1,
+      catalogPending: 1,
       needsHuman: 1,
       needsHumanByCategory: { NOT_IN_KB: 1 },
     });

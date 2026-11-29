@@ -11,6 +11,7 @@ import { useEffect, useState, useTransition } from "react";
 import type { HandoffCategory } from "@/app/generated/prisma/client";
 import { selectWorkspace } from "@/lib/agency/actions";
 import { HANDOFF_CATEGORY_BADGE } from "@/lib/handoff/categories";
+import CatalogLinkPanel from "@/components/facebook/catalog-link-panel";
 import { useFbI18n } from "@/lib/facebook/i18n/client";
 import { useI18n } from "@/lib/i18n/provider";
 
@@ -21,6 +22,8 @@ type Summary = {
   members: number;
   needsHuman: number;
   needsHumanByCategory: Partial<Record<HandoffCategory, number>>;
+  /** Products sent through the catalog link, waiting for review. */
+  catalogPending: number;
   lastActivityAt: string | null;
 };
 
@@ -43,6 +46,7 @@ export default function AgencyPage() {
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [switching, startSwitch] = useTransition();
+  const [linkOpen, setLinkOpen] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -229,7 +233,35 @@ export default function AgencyPage() {
                     {t("Team")}
                   </button>
                 )}
+                {canManage && (
+                  <button
+                    type="button"
+                    aria-expanded={linkOpen === brand.id}
+                    onClick={() => setLinkOpen(linkOpen === brand.id ? null : brand.id)}
+                    className="rounded border border-border px-3 py-1.5 text-sm font-medium text-muted hover:text-foreground"
+                  >
+                    {t("Catalog link")}
+                  </button>
+                )}
               </div>
+
+              {summary && summary.catalogPending > 0 && (
+                <button
+                  type="button"
+                  disabled={switching}
+                  onClick={() => open(brand.id, "/facebook/products/review")}
+                  className="w-full rounded-full bg-warning/15 px-3 py-1.5 text-sm font-medium text-warning hover:bg-warning/25 disabled:opacity-50"
+                >
+                  {t("{count} waiting for review", { count: summary.catalogPending })}
+                </button>
+              )}
+
+              {canManage && linkOpen === brand.id && (
+                <CatalogLinkPanel
+                  workspaceId={brand.id}
+                  onOpenReview={() => open(brand.id, "/facebook/products/review")}
+                />
+              )}
             </section>
           );
         })}
