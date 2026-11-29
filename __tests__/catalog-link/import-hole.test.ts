@@ -28,6 +28,7 @@ const existing = (overrides: Partial<ProductDetail>): ProductDetail => ({
   strengths: [],
   comparisons: null,
   suitableFor: null,
+  category: null,
   objections: [],
   mainImage: null,
   images: [],

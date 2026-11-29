@@ -233,7 +233,7 @@ export async function handleOwnerUpdate(workspaceId: string, token: string, upda
         select: { questionId: true },
       })
     : null;
-  let questionId = linked?.questionId ?? null;
+  const questionId = linked?.questionId ?? null;
   let open: { id: string; question: string }[] = [];
   if (!questionId) {
     // Without a Reply: only a person's own chat, and never a command.

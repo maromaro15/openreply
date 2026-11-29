@@ -81,6 +81,7 @@ import {
   reminderDelayMs,
   unansweredReason,
 } from "../../lib/questions/jobs";
+import { deleteSavedAnswer, listQuestionsAndAnswers, updateSavedAnswer } from "../../lib/questions/saved";
 import { handleOwnerUpdate, hasLiveQuestion, questionWorkspaces } from "../../lib/questions/telegram";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -511,6 +512,30 @@ describe.skipIf(!databaseUrl)("Questions to the brand owner on PostgreSQL", () =
     expect(await state.db.savedAnswer.count({ where: { questionId: curtains.id } })).toBe(0);
     expect(told().at(-1)).toEqual(["111", expect.stringContaining("ما تحفظش")]);
     expect(await questionOf(WATERPROOF)).toMatchObject({ status: "OPEN", answer: null });
+  });
+
+  it("the dashboard lists what waits and what is kept, and only the brand itself corrects or deletes an answer", async () => {
+    const listed = await listQuestionsAndAnswers("ws_a");
+    expect(listed.open).toEqual([
+      expect.objectContaining({ question: WATERPROOF, productName: "باركي", category: "أرضيات", waiting: 1, remindedAt: null }),
+    ]);
+    expect(listed.saved).toEqual([
+      expect.objectContaining({ question: FRIDAY, answer: "نخدمو من السبت للخميس", scope: "brand", productName: null, category: null, isActive: true }),
+    ]);
+    expect(await listQuestionsAndAnswers("ws_b")).toEqual({ open: [], saved: [] });
+
+    const { id } = listed.saved[0];
+    await expect(updateSavedAnswer("ws_b", id, { answer: "مغلوق" })).resolves.toBe(false);
+    await expect(deleteSavedAnswer("ws_b", id)).resolves.toBe(false);
+    await expect(updateSavedAnswer("ws_a", id, { answer: "نخدمو كل يوم ماعدا الجمعة" })).resolves.toBe(true);
+    // The corrected answer is what the bot reads from now on.
+    expect((await loadCatalogForBot("ws_a")).savedFaq.map((entry) => entry.content)).toEqual(["نخدمو كل يوم ماعدا الجمعة"]);
+    // Switched off: kept in the list, no longer read by the bot.
+    await expect(updateSavedAnswer("ws_a", id, { isActive: false })).resolves.toBe(true);
+    expect((await loadCatalogForBot("ws_a")).savedFaq).toEqual([]);
+    expect((await listQuestionsAndAnswers("ws_a")).saved).toEqual([expect.objectContaining({ id, isActive: false })]);
+    await expect(deleteSavedAnswer("ws_a", id)).resolves.toBe(true);
+    expect((await listQuestionsAndAnswers("ws_a")).saved).toEqual([]);
   });
 
   it("two answers in the same instant: one wins, one goes to the buyer, one is kept", async () => {

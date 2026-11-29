@@ -50,6 +50,7 @@ export type ProductDetail = {
   strengths: string[];
   comparisons: string | null;
   suitableFor: string | null;
+  category: string | null;
   objections: { question: string; answer: string }[];
   mainImage: ImageRef | null;
   images: ImageRef[];
@@ -83,6 +84,7 @@ type Draft = {
   strengths: string;
   comparisons: string;
   suitableFor: string;
+  category: string;
   objections: ObjectionDraft[];
   mainImage: ImageRef | null;
   /** The product's pictures, and the ones uploaded for it before its first save. */
@@ -132,6 +134,7 @@ function draftOf(product: ProductDetail | null): Draft {
     strengths: (product?.strengths ?? []).join("\n"),
     comparisons: product?.comparisons ?? "",
     suitableFor: product?.suitableFor ?? "",
+    category: product?.category ?? "",
     objections: (product?.objections ?? []).map((objection) => ({ key: newKey(), ...objection })),
     mainImage: product?.mainImage ?? null,
     images: product?.images ?? [],
@@ -224,6 +227,7 @@ function payloadOf(draft: Draft, template: TemplateAttribute[]) {
     strengths: lines(draft.strengths),
     comparisons: draft.comparisons.trim() || null,
     suitableFor: draft.suitableFor.trim() || null,
+    category: draft.category.trim() || null,
     objections: draft.objections
       .filter((objection) => objection.question.trim() && objection.answer.trim())
       .map((objection) => ({ question: objection.question.trim(), answer: objection.answer.trim() })),
@@ -596,6 +600,16 @@ export default function ProductEditor({
             <input type="checkbox" checked={draft.available} onChange={(event) => set("available", event.target.checked)} />
             {t("Available")}
           </label>
+          <Field label={t("Product category (an answer the owner gives on Telegram is kept for all its products)")}>
+            <input
+              value={draft.category}
+              onChange={(event) => set("category", event.target.value)}
+              maxLength={80}
+              dir="auto"
+              placeholder="ورق جدران"
+              className={inputClass}
+            />
+          </Field>
           <Field label={t("Description")}>
             <textarea
               value={draft.description}

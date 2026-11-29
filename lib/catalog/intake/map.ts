@@ -98,6 +98,8 @@ export type MappedProduct = {
   strengths: string[];
   comparisons: string | null;
   suitableFor: string | null;
+  /** The form's category, as the description's "الفئة:" line words it. */
+  category: string | null;
   objections: { question: string; answer: string }[];
   attributes: Record<string, string>;
   colours: MappedColour[];
@@ -285,6 +287,7 @@ export function mapIntakeProduct(product: IntakeProduct, context: MapContext = {
     strengths: strengthsOf(product),
     comparisons: product.comparison?.trim() || null,
     suitableFor: suitable.length ? suitable.join("\n").slice(0, 2000) : null,
+    category: product.category ? label(LABELS.category, product.category).slice(0, 80) : null,
     objections: product.faq.flatMap((pair) =>
       pair.answer?.trim() ? [{ question: pair.question, answer: pair.answer.trim() }] : []
     ),

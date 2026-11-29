@@ -96,6 +96,8 @@ export const productInputSchema = z.object({
   strengths: z.array(text(300).min(1, "A strength can't be empty.")).max(MAX_STRENGTHS).default([]),
   comparisons: optionalText(4000),
   suitableFor: optionalText(2000),
+  /** What the product is (wall decor, floor…): the owner's answers from Telegram are shared by a category's products. Left out: unchanged. */
+  category: text(80).nullable().optional(),
   objections: z
     .array(
       z.object({
@@ -185,6 +187,7 @@ export interface ProductDetail {
   strengths: string[];
   comparisons: string | null;
   suitableFor: string | null;
+  category: string | null;
   objections: { question: string; answer: string }[];
   mainImage: ImageRef | null;
   /** Every image attached to the card, the main one and the colours' included. */
@@ -332,6 +335,7 @@ function toDetail(row: DetailRow, template: TemplateAttribute[]): ProductDetail 
     strengths: row.strengths,
     comparisons: row.comparisons,
     suitableFor: row.suitableFor,
+    category: row.category,
     objections: readObjections(row.objections),
     mainImage: optionalImageRef(row.mainImage),
     images: row.images.map(imageRef),
@@ -545,6 +549,8 @@ function prepare(input: ProductInput, template: TemplateAttribute[]) {
       strengths: input.strengths,
       comparisons: input.comparisons || null,
       suitableFor: input.suitableFor || null,
+      // Left out by the spreadsheet import and the reviews, which do not know it: unchanged.
+      ...(input.category === undefined ? {} : { category: input.category || null }),
       objections: input.objections.map(({ question, answer }) => ({ question, answer })),
       mainImageId: input.mainImageId || null,
     },

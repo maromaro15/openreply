@@ -423,6 +423,7 @@ async function processProduct(
       strengths: mapped.strengths,
       comparisons: mapped.comparisons,
       suitableFor: mapped.suitableFor,
+      category: mapped.category,
       objections: mapped.objections,
       variants,
       related: existing?.related.map((relation) => ({ productId: relation.relatedId, note: relation.note })) ?? [],

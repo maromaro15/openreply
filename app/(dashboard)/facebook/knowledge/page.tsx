@@ -10,13 +10,14 @@ import { useRouter } from "next/navigation";
 import BotTester from "@/components/facebook/bot-tester";
 import InterviewPanel from "@/components/facebook/interview-panel";
 import KnowledgeSources from "@/components/facebook/knowledge-sources";
+import OwnerAnswers from "@/components/facebook/owner-answers";
 import PersonaForm from "@/components/facebook/persona-form";
 import SuggestionsBadge from "@/components/facebook/suggestions-badge";
 import { translateReason, type FbI18n, type FbStaticKey } from "@/lib/facebook/i18n";
 import { useFbI18n } from "@/lib/facebook/i18n/client";
 
 type Kind = "PRODUCT" | "DELIVERY" | "FAQ" | "RULE" | "INFO";
-type Tab = "settings" | "persona" | Kind | "fill" | "test";
+type Tab = "settings" | "persona" | Kind | "answers" | "fill" | "test";
 
 type Entry = {
   id: string;
@@ -35,6 +36,8 @@ type Settings = {
   busyMessage: string;
   resumeAfterMinutes: number;
   resumeAfterMessages: number;
+  askOwnerEnabled: boolean;
+  askOwnerMessage: string;
 };
 
 type SettingsData = {
@@ -231,6 +234,10 @@ function SettingsForm({
       setMessage({ ok: false, text: t("Write the message sent when the team is busy.") });
       return;
     }
+    if (!settings.askOwnerMessage.trim()) {
+      setMessage({ ok: false, text: t("Write the message sent while the owner is asked.") });
+      return;
+    }
     setBusy(true);
     setMessage(null);
     try {
@@ -340,6 +347,32 @@ function SettingsForm({
               maxLength={640}
               dir="auto"
               onChange={(event) => setSettings({ ...settings, busyMessage: event.target.value })}
+              className={inputClass}
+            />
+          </label>
+        </fieldset>
+        <fieldset className="space-y-3 rounded-md border border-border p-3">
+          <legend className="px-1 text-sm font-medium">{t("Questions the bot cannot answer")}</legend>
+          <label className="flex items-center gap-2 text-sm font-medium text-foreground">
+            <input
+              type="checkbox"
+              checked={settings.askOwnerEnabled}
+              disabled={!canEdit}
+              onChange={(event) => setSettings({ ...settings, askOwnerEnabled: event.target.checked })}
+            />
+            {t("Ask the brand owner on Telegram instead of handing the conversation over")}
+          </label>
+          <p className="text-xs text-muted">
+            {t("The question goes to your Telegram recipients (Alerts). The customer is told it is being checked and stays with the bot. The first answer is sent to the customer and kept for the next ones. With no answer 30 minutes after the reminder, the conversation goes to a person as usual.")}
+          </p>
+          <label className="block space-y-1 text-sm">
+            <span className="text-muted">{t("Message sent to the customer while the answer is awaited")}</span>
+            <input
+              value={settings.askOwnerMessage}
+              disabled={!canEdit}
+              maxLength={640}
+              dir="auto"
+              onChange={(event) => setSettings({ ...settings, askOwnerMessage: event.target.value })}
               className={inputClass}
             />
           </label>
@@ -484,6 +517,7 @@ export default function KnowledgePage() {
       value: kind as Tab,
       label: `${t(FIELDS[kind].tab)} (${entries?.filter((entry) => entry.kind === kind).length ?? 0})`,
     })),
+    { value: "answers", label: t("Owner's answers") },
     { value: "fill", label: t("Ways to fill") },
     { value: "test", label: t("Try the bot") },
   ];
@@ -539,6 +573,8 @@ export default function KnowledgePage() {
         <PersonaForm />
       ) : tab === "test" ? (
         <BotTester botEnabled={settings.settings.enabled} aiConfigured={settings.ai.configured} />
+      ) : tab === "answers" ? (
+        <OwnerAnswers t={t} />
       ) : tab === "fill" ? (
         <div className="space-y-8">
           <p className="text-sm text-muted">
