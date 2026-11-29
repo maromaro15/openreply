@@ -11,7 +11,7 @@ Every time the local copy is updated, finish with these steps, in this order:
 3. Restart the app and the worker with `~/.local/openreply/start.sh app` (it keeps the same tunnel URL and leaves `.env` unchanged).
 4. Hide the `Token:` line the script prints. Never show it.
 5. Check: `/login` returns 200 locally and through the tunnel, and the worker wrote "Started".
-6. If the build fails, do not restart, and tell me.
+6. If the build fails, put the old build back from the copy made in step 1, do not restart, and tell me.
 
 # Commit and push
 
