@@ -226,10 +226,11 @@ describe.skipIf(!databaseUrl)("The bot on PostgreSQL", () => {
     expect(handedOff.events).toEqual([expect.objectContaining({ type: "HANDOFF", category: "WHOLESALE_ORDER" })]);
     expect(handedOff.messages.at(-1)).toMatchObject({ author: "BOT", text: "نرجعولك", sendStatus: "SENT" });
 
-    // With a person now: the next message queues nothing.
+    // With a person now: no reply is queued, only the timer that gives the
+    // conversation back to the bot if the team stays silent (bot-resume.ts).
     queue.add.mockClear();
     await processMessageJob(message({ psid: "p_flow", text: "واش؟" }));
-    expect(queue.add).not.toHaveBeenCalled();
+    expect(queue.add.mock.calls.map(([name]) => name)).toEqual(["fb-bot-resume"]);
   });
 
   it("a voice message: the bot waits for its transcript, then answers from it", async () => {
