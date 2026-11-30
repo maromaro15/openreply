@@ -58,6 +58,8 @@ export function useShared(store: CatalogStore, token: string, storageKey: string
   const again = useRef<{ pull: boolean } | null>(null);
   const retry = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loaded = store.state !== null;
+  // These four never change while the page lives (the store object itself does, at every keystroke).
+  const { read: readState, update, flush: saveLocal, photos } = store;
 
   useEffect(() => {
     // The pass can only be read in the browser.
@@ -68,9 +70,9 @@ export function useShared(store: CatalogStore, token: string, storageKey: string
   const deps = useCallback(
     (): SyncDeps | null =>
       pass
-        ? { env: browserEnv(), token, pass, read: store.read, update: store.update, getBlob: async (id) => (await store.photos.get(id))?.full ?? null }
+        ? { env: browserEnv(), token, pass, read: readState, update, getBlob: async (id) => (await photos.get(id))?.full ?? null }
         : null,
-    [pass, token, store.read, store.update, store.photos],
+    [pass, token, readState, update, photos],
   );
 
   /** One round at a time: read (when asked), then save. A round asked for meanwhile runs right after. */
@@ -105,7 +107,7 @@ export function useShared(store: CatalogStore, token: string, storageKey: string
               failure ??= await pullList(d);
             }
           }
-          store.flush();
+          saveLocal();
           if (failure?.code === "pin_required") {
             try {
               localStorage.removeItem(passKey);
@@ -121,7 +123,7 @@ export function useShared(store: CatalogStore, token: string, storageKey: string
         busy.current = false;
       }
     },
-    [deps, store, passKey],
+    [deps, saveLocal, passKey],
   );
 
   // When the list comes on (the page opened with the pass, or the code was just given), and whenever the page comes back.
@@ -167,8 +169,8 @@ export function useShared(store: CatalogStore, token: string, storageKey: string
     // A round already running is waited for by asking for one more and polling the flag: rounds are short.
     await round(false);
     for (let i = 0; busy.current && i < 600; i += 1) await new Promise((res) => setTimeout(res, 100));
-    return !store.read().items.some(isUnsaved);
-  }, [round, store]);
+    return !readState().items.some(isUnsaved);
+  }, [round, readState]);
 
   const remove = useCallback(
     async (id: string) => {
