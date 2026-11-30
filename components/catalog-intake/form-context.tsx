@@ -5,6 +5,7 @@ import type { PhotoDb } from "@/lib/catalog/intake/client/photo-db";
 import { loadLang, saveLang } from "@/lib/catalog/intake/client/persist";
 import { optionLabel, translate, type Lang, type MessageKey, type OptionField, type Translate } from "./i18n";
 import type { CatalogStore } from "./use-catalog-store";
+import type { Shared } from "./use-shared";
 
 export type ToastInput = { text: string; action?: { label: string; run: () => void } };
 
@@ -21,6 +22,8 @@ type Ui = {
 type Ctx = Ui & {
   setLang: (l: Lang) => void;
   store: CatalogStore;
+  /** The link's shared list (mode "off" when the link has none). */
+  shared: Shared;
   token: string;
   brandName: string;
   toast: (t: ToastInput) => void;
@@ -45,11 +48,13 @@ export function useUi(): Ui {
 
 export function FormProvider({
   store,
+  shared,
   token,
   brandName,
   children,
 }: {
   store: CatalogStore;
+  shared: Shared;
   token: string;
   brandName: string;
   children: ReactNode;
@@ -100,7 +105,7 @@ export function FormProvider({
     }),
     [lang, photos],
   );
-  const value = useMemo<Ctx>(() => ({ ...ui, setLang, store, token, brandName, toast, toastState, dismissToast }), [ui, setLang, store, token, brandName, toast, toastState, dismissToast]);
+  const value = useMemo<Ctx>(() => ({ ...ui, setLang, store, shared, token, brandName, toast, toastState, dismissToast }), [ui, setLang, store, shared, token, brandName, toast, toastState, dismissToast]);
   return (
     <UiCtx.Provider value={ui}>
       <FormCtx.Provider value={value}>{children}</FormCtx.Provider>

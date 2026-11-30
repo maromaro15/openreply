@@ -21,6 +21,8 @@ export type SendDeps = {
   /** Called when the server says it no longer holds some photos: forget them. */
   onForget: (publicIds: string[]) => void;
   onProgress: (p: SendProgress) => void;
+  /** On the shared list: the saved version of each card being sent, so the list knows what the send held. */
+  versions?: Record<string, number>;
   signal?: AbortSignal;
   delays?: number[];
   timeoutMs?: number;
@@ -135,7 +137,7 @@ export async function runSend(products: PhoneProduct[], d: SendDeps): Promise<Se
     const r = await requestJson(
       d.env,
       api(d.token, "submit"),
-      () => ({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+      () => ({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(d.versions ? { ...body, versions: d.versions } : body) }),
       { delays, timeoutMs: d.timeoutMs ?? SUBMIT_TIMEOUT_MS, signal: d.signal, onWait: (w) => d.onProgress({ phase: "submitting", waitMs: w.ms }) },
     );
     if (r.ok) {

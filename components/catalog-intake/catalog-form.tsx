@@ -3,20 +3,22 @@
 import { useEffect, useRef, useState } from "react";
 import { completeness, openQuestions } from "@/lib/catalog/intake/client/completeness";
 import { randomId } from "@/lib/catalog/intake/client/ids";
-import { addProduct } from "@/lib/catalog/intake/client/state";
+import { addProduct, isUnsaved } from "@/lib/catalog/intake/client/state";
 import "./intake.css";
 import { ColourStudio } from "./colour-studio";
 import { FormProvider, useForm } from "./form-context";
 import { Icon } from "./icons";
+import { PinGate } from "./pin-gate";
 import { ProductEditor } from "./product-editor";
 import { Hero, ProductList } from "./product-list";
 import { SendCard } from "./send-card";
 import { Toast } from "./toast";
 import { TopBar } from "./top-bar";
 import { useCatalogStore } from "./use-catalog-store";
+import { useShared } from "./use-shared";
 
 function Form() {
-  const { t, store, dir, lang } = useForm();
+  const { t, store, shared, dir, lang, toast } = useForm();
   const [editId, setEditId] = useState<string | null>(null);
   const [studio, setStudio] = useState<{ index: number; key: number } | null>(null);
   const state = store.state;
@@ -33,7 +35,24 @@ function Form() {
     return () => io.disconnect();
   }, [loaded]);
 
-  if (!state) {
+  // Said once: the products this phone held are on the shared list now.
+  const imported = shared.imported;
+  useEffect(() => {
+    if (imported) toast({ text: t("sync.imported", { n: imported }) });
+    // `t` changes with the language: the toast is for the event, not for a language switch.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [imported, toast]);
+
+  if (shared.mode === "pin") {
+    return (
+      <div className="ci" dir={dir} lang={lang}>
+        <TopBar />
+        <PinGate />
+      </div>
+    );
+  }
+
+  if (!state || shared.mode === "wait") {
     return (
       <div className="ci" dir={dir} lang={lang}>
         <TopBar />
@@ -62,6 +81,8 @@ function Form() {
     return null;
   })();
   const warn = store.saveStatus === "quota" ? "warn.quota" : store.saveStatus === "error" ? "warn.saveError" : store.photoDbDegraded ? "warn.photoDb" : null;
+  // The server did not take something: said plainly, with what is still only on this phone.
+  const unsaved = shared.mode === "on" && shared.trouble ? items.filter(isUnsaved).length : 0;
   const reduce = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   return (
@@ -72,6 +93,12 @@ function Form() {
           <p className="ci-banner" role="alert">
             <Icon name="warn" />
             {t(warn)}
+          </p>
+        )}
+        {shared.mode === "on" && shared.trouble && (
+          <p className="ci-banner" role="status">
+            <Icon name="warn" />
+            {unsaved ? t("sync.trouble", { n: unsaved }) : t("sync.offline")}
           </p>
         )}
         <Hero items={items} onOpen={setEditId} />
@@ -107,11 +134,12 @@ function Form() {
   );
 }
 
-/** The phone form: the whole page behind `/catalog/<token>`. `storageKey` names what is kept on the phone; it outlives a change of token. */
-export function CatalogForm({ token, storageKey, brandName }: { token: string; storageKey: string; brandName: string }) {
+/** The phone form: the whole page behind `/catalog/<token>`. `storageKey` names what is kept on the phone; it outlives a change of token. `shared`: the link has a code, so the list is the brand's, kept on the server. */
+export function CatalogForm({ token, storageKey, brandName, shared = false }: { token: string; storageKey: string; brandName: string; shared?: boolean }) {
   const store = useCatalogStore(storageKey);
+  const list = useShared(store, token, storageKey, shared);
   return (
-    <FormProvider store={store} token={token} brandName={brandName}>
+    <FormProvider store={store} shared={list} token={token} brandName={brandName}>
       <Form />
     </FormProvider>
   );

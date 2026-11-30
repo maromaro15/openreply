@@ -18,3 +18,10 @@ export function hashString(input: string, seed = 0): string {
   h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
 }
+
+/** An id the server gave a photo (the phone's own are shorter): such a photo is shown from the server, never looked for on the phone. */
+export const isServerPhoto = (id: string): boolean => /^[A-Za-z0-9_-]{32}$/.test(id);
+
+/** The server's id of a photo: its own when it came from the shared list, else what its upload returned. */
+export const serverPhotoId = (id: string, uploaded: Record<string, string>): string | undefined =>
+  isServerPhoto(id) ? id : uploaded[id];

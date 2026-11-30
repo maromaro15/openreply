@@ -35,6 +35,7 @@ const fake = vi.hoisted(() => {
       }
       if (cond !== null && typeof cond === "object") {
         if ("not" in cond) return row[key] !== cond.not;
+        if ("in" in cond) return row[key] !== undefined && (cond.in as unknown[]).includes(row[key]);
         if ("equals" in cond) return typeof row[key] === "string" && row[key].toLowerCase() === String(cond.equals).toLowerCase();
       }
       return row[key] === cond;
@@ -63,6 +64,7 @@ const fake = vi.hoisted(() => {
       if (table === "product" && orderBy) found = [...found].sort((a, b) => String(a.status).localeCompare(String(b.status)));
       return found[0] ? (table === "product" ? product(found[0], select) : { ...found[0] }) : null;
     },
+    findMany: async ({ where }: { where: Where }) => rows[table].filter((row) => matches(table, row, where)).map((row) => ({ ...row })),
     count: async ({ where }: { where: Where }) => rows[table].filter((row) => matches(table, row, where)).length,
     updateMany: async ({ where, data }: { where: Where; data: Row }) => {
       if (table === "product" && faults.updateProduct) throw faults.updateProduct;
@@ -73,7 +75,8 @@ const fake = vi.hoisted(() => {
     deleteMany: async ({ where }: { where: Where }) => {
       if (table === "product" && faults.deleteProduct) throw faults.deleteProduct;
       const found = rows[table].filter((row) => matches(table, row, where));
-      for (const row of found) removeProduct(row.id);
+      if (table === "product") for (const row of found) removeProduct(row.id);
+      else rows[table] = rows[table].filter((row) => !found.includes(row));
       return { count: found.length };
     },
   });

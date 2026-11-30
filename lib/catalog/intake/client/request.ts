@@ -37,6 +37,11 @@ const KNOWN: IntakeErrorCode[] = [
   "unreadable_image",
   "missing_images",
   "brand_full",
+  "pin_required",
+  "wrong_pin",
+  "pin_blocked",
+  "conflict",
+  "sent",
   "rate_limited",
   "busy",
 ];

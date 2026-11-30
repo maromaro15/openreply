@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { randomId } from "@/lib/catalog/intake/client/ids";
+import { isServerPhoto, randomId } from "@/lib/catalog/intake/client/ids";
 import { prepPhoto } from "@/lib/catalog/intake/client/images";
 import type { PhotoDb } from "@/lib/catalog/intake/client/photo-db";
 import { useForm, useUi } from "./form-context";
@@ -13,8 +13,11 @@ const urlCache = new WeakMap<PhotoDb, Map<string, string>>();
 export function usePhotoUrl(id: string, kind: "th" | "full" = "th"): string | null {
   const { photos: db } = useUi();
   const ck = `${kind}:${id}`;
+  // A photo of the shared list is the server's: its public address, nothing to read from the phone.
+  const remote = isServerPhoto(id) ? `/api/public/media/${id}` : null;
   const [url, setUrl] = useState<string | null>(() => urlCache.get(db)?.get(ck) ?? null);
   useEffect(() => {
+    if (remote) return;
     let live = true;
     const cache = urlCache.get(db) ?? new Map<string, string>();
     urlCache.set(db, cache);
@@ -40,24 +43,27 @@ export function usePhotoUrl(id: string, kind: "th" | "full" = "th"): string | nu
     return () => {
       live = false;
     };
-  }, [db, id, ck, kind]);
-  return url;
+  }, [db, id, ck, kind, remote]);
+  return remote ?? url;
 }
 
 /** Thumbnail of a stored photo, or a placeholder when it is gone. */
 export function PhotoThumb({ id, alt, className }: { id: string; alt: string; className?: string }) {
   const { t } = useUi();
   const url = usePhotoUrl(id);
-  if (url === "") {
+  // The address of a photo that no longer loads (deleted on the server).
+  const [broken, setBroken] = useState<string | null>(null);
+  if (url === "" || (url && broken === url)) {
+    const gone = t(url === "" ? "ph.gone" : "ph.goneServer");
     return (
-      <span className={`ci-ph-empty ci-ph-gone ${className ?? ""}`} role="img" aria-label={t("ph.gone")}>
+      <span className={`ci-ph-empty ci-ph-gone ${className ?? ""}`} role="img" aria-label={gone}>
         <span aria-hidden="true">!</span>
-        <small>{t("ph.gone")}</small>
+        <small>{gone}</small>
       </span>
     );
   }
   // eslint-disable-next-line @next/next/no-img-element
-  return url ? <img src={url} alt={alt} className={className} /> : <span className={`ci-ph-empty ${className ?? ""}`} aria-hidden="true" />;
+  return url ? <img src={url} alt={alt} className={className} loading="lazy" onError={() => setBroken(url)} /> : <span className={`ci-ph-empty ${className ?? ""}`} aria-hidden="true" />;
 }
 
 /**

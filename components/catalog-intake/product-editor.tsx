@@ -2,19 +2,46 @@
 
 import { useState } from "react";
 import { completeness, hasEssential, missingEssentials, type Essential } from "@/lib/catalog/intake/client/completeness";
-import { duplicateProduct, removeProduct, restoreProduct, trashBlobs, updateProduct } from "@/lib/catalog/intake/client/state";
-import type { PhoneProduct } from "@/lib/catalog/intake/client/types";
+import { settleField } from "@/lib/catalog/intake/client/shared";
+import { duplicateProduct, isUnsaved, removeProduct, restoreProduct, trashBlobs, updateProduct } from "@/lib/catalog/intake/client/state";
+import type { CardData, Dim, PhoneProduct } from "@/lib/catalog/intake/client/types";
 import { INTAKE_LIMITS, PRICE_UNITS, sizeAsked } from "@/lib/catalog/intake/schema";
 import { ColoursField } from "./colours-field";
 import { ExtraSections } from "./extra-sections";
 import { DimField, FieldCard, Hint, Label, NumberField, SelectField, Seg, TextField, type Mark } from "./fields";
 import { useForm } from "./form-context";
-import type { MessageKey } from "./i18n";
+import type { MessageKey, OptionField } from "./i18n";
 import { Icon } from "./icons";
 import { PhotoGrid } from "./photos";
 import { Sheet } from "./sheet";
 
 const mark = (p: PhoneProduct, ...keys: Essential[]): Mark => (keys.every((k) => hasEssential(p, k)) ? "done" : "missing");
+
+/** The label of each field two people can both change, and the choices' dictionary where it has one. */
+const FIELD: Partial<Record<keyof CardData, { label: MessageKey; options?: OptionField }>> = {
+  name: { label: "f.name" },
+  price: { label: "f.price" },
+  priceUnit: { label: "f.priceUnit", options: "priceUnit" },
+  length: { label: "f.length" },
+  width: { label: "f.width" },
+  availability: { label: "f.availability", options: "availability" },
+  material: { label: "f.material", options: "material" },
+  category: { label: "f.category", options: "category" },
+  singleColour: { label: "f.colours" },
+  thickness: { label: "f.thickness" },
+  sellBy: { label: "f.sellBy", options: "sellBy" },
+  qtyPerUnit: { label: "f.qty" },
+  wholesalePrice: { label: "f.wprice" },
+  wholesaleMin: { label: "f.wmin" },
+  water: { label: "f.water", options: "yesSomeNo" },
+  heat: { label: "f.heat", options: "yesSomeNo" },
+  warranty: { label: "f.warranty", options: "warranty" },
+  description: { label: "f.description" },
+  forWhom: { label: "f.forWhom" },
+  comparison: { label: "f.comparison" },
+  landingUrl: { label: "f.landingUrl" },
+  privateNote: { label: "f.private" },
+};
 
 /** The full-screen sheet for one product: the essentials first, then the optional sections. */
 export function ProductEditor({
@@ -31,9 +58,25 @@ export function ProductEditor({
   onOpen: (id: string) => void;
   onOpenStudio: (index: number) => void;
 }) {
-  const { t, store, toast } = useForm();
+  const { t, opt, store, shared, toast } = useForm();
   const [sure, setSure] = useState(false);
   const p = product;
+  const sync = p.sync;
+  // On the shared list a card that waits for review or is a product of the brand is not this phone's to delete.
+  const held = shared.mode === "on" && sync && sync.group !== "draft" ? sync.group : null;
+  // What can go from such a card: the changes nobody sent yet.
+  const canDiscard = held === "approved" && !!sync && (isUnsaved(p) || (sync.v > 0 && sync.sentV === null));
+  const twin = p.name.trim() ? store.state?.items.find((x) => x.id !== p.id && x.name.trim().toLowerCase() === p.name.trim().toLowerCase()) : undefined;
+  const settle = (field: keyof CardData, take: "mine" | "theirs") =>
+    store.update((s) => ({ ...s, items: s.items.map((x) => (x.id === p.id ? settleField(x, field, take) : x)) }));
+  /** A value as the form shows it: a choice by its label, a size with its unit. */
+  const show = (field: keyof CardData, value: unknown): string => {
+    const options = FIELD[field]?.options;
+    if (typeof value === "boolean") return value ? "✓" : "—";
+    if (typeof value === "string") return value.trim() ? (options ? opt(options, value) : value) : "—";
+    const dim = value as Dim | undefined;
+    return dim?.value?.trim() ? `${dim.value} ${opt("unit", dim.unit)}` : "—";
+  };
   const set = (patch: Partial<PhoneProduct>) => store.update((s) => updateProduct(s, p.id, patch));
   const pct = completeness(p);
   const missing = missingEssentials(p).length;
@@ -48,11 +91,28 @@ export function ProductEditor({
     }
   };
 
-  const del = () => {
+  const del = async () => {
     if (!sure) {
       setSure(true);
       setTimeout(() => setSure(false), 3500);
       return;
+    }
+    if (shared.mode === "on" && sync) {
+      // The list's own copy goes first: a card the server keeps would come back at the next read.
+      const onServer = sync.v > 0 && (held ? sync.sentV === null : true);
+      if (onServer && !(await shared.remove(p.id))) {
+        setSure(false);
+        toast({ text: t("ed.delFail") });
+        return;
+      }
+      if (held) {
+        // The product stays: the next read puts it back as the brand has it.
+        store.update((s) => ({ ...s, items: s.items.filter((x) => x.id !== p.id) }));
+        onClose();
+        void shared.refresh();
+        toast({ text: t("ed.discardToast") });
+        return;
+      }
     }
     const index = store.read().items.findIndex((x) => x.id === p.id);
     const gone = p;
@@ -119,6 +179,34 @@ export function ProductEditor({
 
       <div className="ci-sb">
         <div className="ci-wrap">
+          {Object.entries(sync?.mine ?? {}).map(([key, value]) => {
+            const field = key as keyof CardData;
+            return (
+              <div key={field} className="ci-clash" role="alert">
+                <b>{t("ed.clash", { field: FIELD[field] ? t(FIELD[field].label) : field })}</b>
+                <p dir="auto">
+                  {t("ed.clash.theirs", { v: show(field, p[field]) })}
+                  <br />
+                  {t("ed.clash.mine", { v: show(field, value) })}
+                </p>
+                <div>
+                  <button type="button" className="ci-btn ci-sm" onClick={() => settle(field, "theirs")}>
+                    {t("ed.clash.keepTheirs")}
+                  </button>
+                  <button type="button" className="ci-btn ci-sm" onClick={() => settle(field, "mine")}>
+                    {t("ed.clash.keepMine")}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+          {sync?.current && (
+            <div className="ci-fc ci-cur">
+              <b>{t("ed.current")}</b>
+              <Hint>{t("ed.current.hint")}</Hint>
+              <p dir="auto">{sync.current}</p>
+            </div>
+          )}
           <div className="ci-step">
             <div className="ci-steph">
               <span className="ci-tag">{t("ed.mainTag")}</span>
@@ -128,6 +216,14 @@ export function ProductEditor({
             <FieldCard icon="tag" label={t("f.name")} mark={mark(p, "name")} labelId="ci-l-name">
               <TextField id="ci-name" value={p.name} onChange={(v) => set({ name: v })} maxLength={200} describedBy="ci-name-h" />
               <Hint id="ci-name-h">{t("f.name.ph")}</Hint>
+              {twin && (
+                <p className="ci-twin" role="status">
+                  {t("ed.sameName")}
+                  <button type="button" className="ci-btn ci-sm" onClick={() => onOpen(twin.id)}>
+                    {t("ed.sameName.open")}
+                  </button>
+                </p>
+              )}
             </FieldCard>
 
             <FieldCard icon="camera" label={t("f.photos")} mark={mark(p, "photos")} labelId="ci-l-photos">
@@ -197,10 +293,13 @@ export function ProductEditor({
               <Icon name="copy" />
               {t("ed.dup")}
             </button>
-            <button type="button" className="ci-btn ci-danger" onClick={del}>
-              <Icon name="trash" />
-              {sure ? t("ed.delSure") : t("ed.del")}
-            </button>
+            {(!held || canDiscard) && (
+              <button type="button" className="ci-btn ci-danger" onClick={() => void del()}>
+                <Icon name="trash" />
+                {sure ? t("ed.delSure") : t(held ? "ed.discard" : "ed.del")}
+              </button>
+            )}
+            {held && !canDiscard && <Hint>{t(held === "waiting" ? "ed.delSent" : "ed.noDelete")}</Hint>}
           </div>
         </div>
       </div>

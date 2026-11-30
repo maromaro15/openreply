@@ -6,7 +6,7 @@ import { browserEnv } from "@/lib/catalog/intake/client/browser-env";
 import { randomId } from "@/lib/catalog/intake/client/ids";
 import type { Failure } from "@/lib/catalog/intake/client/request";
 import { runSend, type SendProgress, type SendResult } from "@/lib/catalog/intake/client/send";
-import { contentHash, needsSending } from "@/lib/catalog/intake/client/state";
+import { contentHash, isUnsaved, needsSending } from "@/lib/catalog/intake/client/state";
 import { INTAKE_LIMITS } from "@/lib/catalog/intake/schema";
 import { useForm } from "./form-context";
 
@@ -24,15 +24,28 @@ export const SEND_ID_MAX_AGE_MS = 30 * 60 * 1000;
 
 /** Sends what is ready and changed (200 products per request): photos one at a time, then the products. Everything it learns is saved as it goes. */
 export function useSend() {
-  const { store, token, lang } = useForm();
+  const { store, shared, token, lang } = useForm();
   const [ui, setUi] = useState<SendUi>({ kind: "idle" });
   const ctl = useRef<AbortController | null>(null);
 
   const start = useCallback(async () => {
     if (ctl.current) return;
+    const c = new AbortController();
+    ctl.current = c;
+    // On the shared list a card is saved before it is sent, so the list knows which version the send held.
+    if (shared.mode === "on") {
+      setUi({ kind: "running", progress: null, batch: { i: 1, n: 1 } });
+      await shared.flush();
+    }
     const snap = store.read();
     const todo = splitReady(snap.items, store.missing).ready.filter(needsSending);
-    if (!todo.length) return;
+    if (!todo.length) {
+      ctl.current = null;
+      setUi({ kind: "idle" });
+      return;
+    }
+    // The saved version of each card (one still unsaved goes without: it stays "changed" until it is saved and sent again).
+    const versions = Object.fromEntries(todo.flatMap((p) => (p.sync && !isUnsaved(p) && p.sync.v > 0 ? [[p.id, p.sync.v] as const] : [])));
     const hashes = new Map(todo.map((p) => [p.id, contentHash(p)]));
     const names = new Map(todo.map((p) => [p.id, p.name.trim()]));
     // One id per send, kept until it succeeds (and for 30 minutes): a retry after closing the page alerts the owner once.
@@ -41,8 +54,6 @@ export function useSend() {
     const sendId = reuse ? (snap.pendingSendId as string) : randomId(16);
     if (!reuse) store.update((s) => ({ ...s, pendingSendId: sendId, pendingSendAt: now0 }));
     store.flush();
-    const c = new AbortController();
-    ctl.current = c;
     const batches: (typeof todo)[] = [];
     for (let i = 0; i < todo.length; i += INTAKE_LIMITS.productsPerSend) batches.push(todo.slice(i, i + INTAKE_LIMITS.productsPerSend));
     setUi({ kind: "running", progress: null, batch: { i: 1, n: batches.length } });
@@ -55,6 +66,7 @@ export function useSend() {
           token,
           locale: lang,
           sendId,
+          versions: shared.mode === "on" ? versions : undefined,
           signal: c.signal,
           getBlob: async (id) => (await store.photos.get(id))?.full ?? null,
           getUploaded: () => store.read().uploaded,
@@ -78,7 +90,11 @@ export function useSend() {
             const r = out.results.find((x) => x.clientId === p.id);
             const hash = hashes.get(p.id);
             if (!r || !hash) return p;
-            return r.status === "failed" ? { ...p, failed: true } : { ...p, failed: undefined, sent: { hash, status: r.status, code: r.code, at: now } };
+            if (r.status === "failed") return { ...p, failed: true };
+            const v = versions[p.id];
+            // On the list: sent at this version, and (unless nothing changed) waiting for review.
+            const sync = p.sync && v !== undefined ? { ...p.sync, sentV: v, group: r.status === "unchanged" ? p.sync.group : ("waiting" as const) } : p.sync;
+            return { ...p, failed: undefined, sync, sent: { hash, status: r.status, code: r.code, at: now } };
           }),
         }));
         store.flush();
@@ -91,8 +107,10 @@ export function useSend() {
     } finally {
       ctl.current = null;
       store.flush();
+      // Where each card stands now (waiting, a changed version…) is the server's to say.
+      if (shared.mode === "on") void shared.refresh();
     }
-  }, [store, token, lang]);
+  }, [store, shared, token, lang]);
 
   const stop = useCallback(() => ctl.current?.abort(), []);
   const reset = useCallback(() => setUi({ kind: "idle" }), []);

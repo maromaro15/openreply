@@ -260,3 +260,16 @@
 .ci-ph-gone { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; text-align: center; background: #fde2de; color: var(--ci-bad); font-size: 10px; line-height: 1.2; padding: 4px; }
 .ci-ph-gone span { font-size: 20px; font-weight: 700; }
 .ci-thumb .ci-ph-gone small { display: none; }
+
+/* The shared list: the code screen, the three parts of the list, and the editor's notes. */
+.ci-pin { margin-block-start: 24px; gap: 12px; text-align: center; }
+.ci-pin h1 { font-size: 20px; font-weight: 700; }
+.ci-pin-in { text-align: center; font-family: var(--ci-mono); font-size: 24px; letter-spacing: 0.35em; }
+.ci-pin-e { color: var(--ci-bad); font-weight: 600; }
+.ci-grp { margin-block-end: 18px; display: flex; flex-direction: column; gap: 8px; }
+.ci-grph { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 700; }
+.ci-cur p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ci-clash { background: #fff0c2; color: #5a3900; border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.ci-clash div { display: flex; flex-wrap: wrap; gap: 8px; }
+.ci-clash .ci-btn { color: var(--ci-ink); }
+.ci-twin { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--ci-miss); font-weight: 600; }

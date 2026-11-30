@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isServerPhoto } from "@/lib/catalog/intake/client/ids";
 import { PhotoDb } from "@/lib/catalog/intake/client/photo-db";
 import { loadState, photoDbName, saveState, stateKeyName, type SaveResult } from "@/lib/catalog/intake/client/persist";
 import { collectGarbage, readState, referencedBlobs, trashBlobs } from "@/lib/catalog/intake/client/state";
@@ -61,7 +62,8 @@ export function useCatalogStore(storageKey: string): CatalogStore {
       (keys) => {
         const have = new Set(keys);
         if (!ref.current) return;
-        const gone = [...referencedBlobs(ref.current)].filter((id) => !have.has(id));
+        // A photo that came with the shared list lives on the server, not here.
+        const gone = [...referencedBlobs(ref.current)].filter((id) => !have.has(id) && !isServerPhoto(id));
         setMissing(gone.length ? new Set(gone) : NONE);
       },
       () => {},

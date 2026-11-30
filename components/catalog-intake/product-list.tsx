@@ -2,8 +2,8 @@
 
 import { memo, useMemo, useState } from "react";
 import { completeness, heldReason, missingEssentials, openQuestions, photoCount } from "@/lib/catalog/intake/client/completeness";
-import { blobIdsOf, needsSending } from "@/lib/catalog/intake/client/state";
-import type { PhoneProduct } from "@/lib/catalog/intake/client/types";
+import { blobIdsOf, isUnsaved, needsSending, wasSent } from "@/lib/catalog/intake/client/state";
+import type { CardGroup, PhoneProduct } from "@/lib/catalog/intake/client/types";
 import { sizeAsked } from "@/lib/catalog/intake/schema";
 import { useForm, useUi } from "./form-context";
 import { Icon } from "./icons";
@@ -11,6 +11,8 @@ import type { MessageKey } from "./i18n";
 import { PhotoThumb } from "./photos";
 
 type Filter = "all" | "incomplete" | "questions" | "complete";
+/** The order of the shared list: what the brand has, what waits, what is being filled. */
+const GROUPS: CardGroup[] = ["approved", "waiting", "draft"];
 
 export function Hero({ items, onOpen }: { items: PhoneProduct[]; onOpen: (id: string) => void }) {
   const { t } = useForm();
@@ -62,13 +64,14 @@ export function Hero({ items, onOpen }: { items: PhoneProduct[]; onOpen: (id: st
 }
 
 /** One product on the list. Memoised: typing in the editor redraws only the product being edited. */
-const Card = memo(function Card({ p, lost, onOpen }: { p: PhoneProduct; lost: boolean; onOpen: (id: string) => void }) {
+const Card = memo(function Card({ p, lost, listOn, onOpen }: { p: PhoneProduct; lost: boolean; listOn: boolean; onOpen: (id: string) => void }) {
   const { t, opt, lang } = useUi();
   const miss = missingEssentials(p);
   const pct = completeness(p);
   const q = openQuestions(p) > 0;
   const held = lost && !heldReason(p) ? "lost" : heldReason(p);
-  const sentNow = p.sent && !needsSending(p);
+  const sent = wasSent(p);
+  const sentNow = sent && !needsSending(p);
   const dims = (sizeAsked(p.priceUnit) === "width" ? [p.width] : [p.length, p.width]).filter((d) => d.value.trim()).map((d) => `${d.value.trim()} ${opt("unit", d.unit)}`);
   const meta = [dims.join(" × "), p.price.trim() && `${p.price.trim()} ${t("f.currency")}${p.priceUnit ? ` / ${opt("priceUnit", p.priceUnit)}` : ""}`].filter(Boolean).join(" · ");
   const list = miss.slice(0, 3).map((k) => t(`miss.${k}` as MessageKey));
@@ -88,7 +91,8 @@ const Card = memo(function Card({ p, lost, onOpen }: { p: PhoneProduct; lost: bo
           )}
           {sentNow && <span className="ci-st ci-st-ok">{t("card.sent")}</span>}
           {p.failed && <span className="ci-st ci-st-bad">{t("card.failed")}</span>}
-          {p.sent && !sentNow && !p.failed && <span className="ci-st ci-st-ask">{t("card.changed")}</span>}
+          {sent && !sentNow && !p.failed && <span className="ci-st ci-st-ask">{t("card.changed")}</span>}
+          {listOn && isUnsaved(p) && <span className="ci-st ci-st-opt">{t("card.unsaved")}</span>}
         </span>
         <span className="ci-cmeta">{meta || t("card.nothing")}</span>
         {miss.length > 0 && (
@@ -107,8 +111,9 @@ const Card = memo(function Card({ p, lost, onOpen }: { p: PhoneProduct; lost: bo
 });
 
 export function ProductList({ items, onOpen, onAdd }: { items: PhoneProduct[]; onOpen: (id: string) => void; onAdd: () => void }) {
-  const { t, store } = useForm();
+  const { t, store, shared } = useForm();
   const { missing } = store;
+  const listOn = shared.mode === "on";
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const counts = useMemo(
@@ -149,10 +154,28 @@ export function ProductList({ items, onOpen, onAdd }: { items: PhoneProduct[]; o
           ))}
         </div>
       )}
+      {(listOn ? GROUPS : [null]).map((group) => {
+        // A card the server never saw is a draft of this phone.
+        const part = group ? shown.filter((p) => (p.sync?.group ?? "draft") === group) : shown;
+        if (group && part.length === 0) return null;
+        return (
+          <div key={group ?? "all"} className={group ? "ci-grp" : undefined}>
+            {group && (
+              <h3 className="ci-grph">
+                {t(`grp.${group}` as MessageKey)}
+                <span className="ci-count">{part.length}</span>
+              </h3>
+            )}
+            {group === "approved" && <p className="ci-hint">{t("grp.approved.hint")}</p>}
+            <div className="ci-list">
+              {part.map((p) => (
+                <Card key={p.id} p={p} listOn={listOn} lost={missing.size > 0 && blobIdsOf(p).some((id) => missing.has(id))} onOpen={onOpen} />
+              ))}
+            </div>
+          </div>
+        );
+      })}
       <div className="ci-list">
-        {shown.map((p) => (
-          <Card key={p.id} p={p} lost={missing.size > 0 && blobIdsOf(p).some((id) => missing.has(id))} onOpen={onOpen} />
-        ))}
         {items.length === 0 && <p className="ci-empty-note">{t("list.empty")}</p>}
         {items.length > 0 && shown.length === 0 && <p className="ci-empty-note">{t("list.noMatch")}</p>}
       </div>

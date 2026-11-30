@@ -4,6 +4,7 @@ const db = vi.hoisted(() => ({
   facebookPage: { findMany: vi.fn(), update: vi.fn() },
   facebookWebhookEvent: { deleteMany: vi.fn() },
   productImage: { deleteMany: vi.fn() },
+  catalogCard: { findMany: vi.fn() },
 }));
 const redis = vi.hoisted(() => ({ set: vi.fn() }));
 
@@ -24,6 +25,7 @@ beforeEach(() => {
   db.facebookPage.findMany.mockResolvedValue([]);
   db.facebookWebhookEvent.deleteMany.mockResolvedValue({ count: 4 });
   db.productImage.deleteMany.mockResolvedValue({ count: 2 });
+  db.catalogCard.findMany.mockResolvedValue([]);
 });
 
 describe("the daily upkeep", () => {

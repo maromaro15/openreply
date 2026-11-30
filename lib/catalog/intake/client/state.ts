@@ -1,6 +1,6 @@
 import { DIM_UNITS } from "../schema";
 import { hashString, randomId } from "./ids";
-import type { Dim, DimUnit, PhoneColour, PhoneProduct, PhoneState } from "./types";
+import type { CardData, CardGroup, Dim, DimUnit, PhoneColour, PhoneProduct, PhoneState, SyncMark } from "./types";
 
 export const TRASH_MS = 24 * 60 * 60 * 1000;
 
@@ -67,6 +67,29 @@ function readColour(v: unknown): PhoneColour | null {
   };
 }
 
+/** The card of a product: what travels to the server, nothing that only this phone knows. */
+export function cardOf(p: PhoneProduct): CardData {
+  const { ac: _ac, sent: _sent, failed: _failed, sync: _sync, ...card } = p;
+  void [_ac, _sent, _failed, _sync];
+  return card;
+}
+
+const GROUPS: CardGroup[] = ["draft", "waiting", "approved"];
+
+function readSync(v: unknown): SyncMark | undefined {
+  if (!isObj(v) || typeof v.v !== "number") return undefined;
+  const base = readProduct(v.base, 0);
+  const mine = isObj(v.mine) && Object.keys(v.mine).length ? (v.mine as Partial<CardData>) : undefined;
+  return {
+    v: v.v,
+    sentV: typeof v.sentV === "number" ? v.sentV : null,
+    group: GROUPS.find((g) => g === v.group) ?? "draft",
+    current: str(v.current) || undefined,
+    base: base ? cardOf(base) : undefined,
+    mine,
+  };
+}
+
 /** Rebuilds a product from stored JSON, dropping anything of the wrong type. */
 export function readProduct(v: unknown, fallbackAc: number): PhoneProduct | null {
   if (!isObj(v) || !/^[a-z0-9]{6,16}$/.test(str(v.id))) return null;
@@ -107,6 +130,7 @@ export function readProduct(v: unknown, fallbackAc: number): PhoneProduct | null
     landingUrl: str(v.landingUrl),
     privateNote: str(v.privateNote),
     failed: v.failed === true ? true : undefined,
+    sync: readSync(v.sync),
     sent: sent
       ? {
           hash: str(sent.hash),
@@ -156,9 +180,20 @@ export function addProduct(s: PhoneState, id = randomId()): { state: PhoneState;
   return { state: { ...s, seq, items: [...s.items, product] }, product };
 }
 
+/** A card of the shared list that this phone changed and the server has not got yet (or one it never saw). */
+export const isUnsaved = (p: PhoneProduct): boolean => !p.sync || p.sync.base !== undefined;
+
 export function updateProduct(s: PhoneState, id: string, patch: Partial<PhoneProduct>): PhoneState {
-  // Editing a product clears the "refused" mark: it is a new version.
-  return { ...s, items: s.items.map((p) => (p.id === id ? { ...p, failed: undefined, ...patch } : p)) };
+  return {
+    ...s,
+    items: s.items.map((p) => {
+      if (p.id !== id) return p;
+      // The first change since the server's version keeps that version aside: a merge compares with it.
+      const sync = p.sync && !p.sync.base ? { ...p.sync, base: cardOf(p) } : p.sync;
+      // Editing a product clears the "refused" mark: it is a new version.
+      return { ...p, failed: undefined, sync, ...patch };
+    }),
+  };
 }
 
 /** A copy right after the original, with no code and no sent mark. Photo blobs are shared; the trash keeps them while either card uses them. */
@@ -174,6 +209,7 @@ export function duplicateProduct(s: PhoneState, id: string, suffix: string, newI
     code: "",
     name: `${src.name} ${suffix}`.trim(),
     sent: undefined,
+    sync: undefined,
   };
   copy.colours = copy.colours.map((c) => ({ ...c, id: randomId() }));
   const items = [...s.items.slice(0, i + 1), copy, ...s.items.slice(i + 1)];
@@ -208,7 +244,8 @@ export function removeProduct(s: PhoneState, id: string, now: number): PhoneStat
 export function restoreProduct(s: PhoneState, p: PhoneProduct, index: number): PhoneState {
   if (s.items.some((x) => x.id === p.id)) return s;
   const items = [...s.items];
-  items.splice(Math.min(index, items.length), 0, p);
+  // It was deleted from the shared list too: it comes back as a card the server never saw.
+  items.splice(Math.min(index, items.length), 0, { ...p, sync: undefined });
   return { ...s, items };
 }
 
@@ -254,15 +291,18 @@ export function contentHash(p: PhoneProduct): string {
   // Products are replaced, never mutated, so the hash is cached by identity (typing in one does not rehash the rest).
   const hit = hashCache.get(p);
   if (hit) return hit;
-  const { sent: _sent, ac: _ac, failed: _failed, ...rest } = p;
-  void _sent;
-  void _ac;
-  void _failed;
-  const h = hashString(JSON.stringify(rest));
+  const h = hashString(JSON.stringify(cardOf(p)));
   hashCache.set(p, h);
   return h;
 }
 
+/** Sent at some point, from this phone or (on the shared list) from any. */
+export const wasSent = (p: PhoneProduct): boolean => !!p.sent || (p.sync?.sentV ?? null) !== null;
+
 export function needsSending(p: PhoneProduct): boolean {
-  return p.sent?.hash !== contentHash(p);
+  // Not on the shared list: this phone's own record of what it sent.
+  if (!p.sync) return p.sent?.hash !== contentHash(p);
+  if (p.sync.base) return true;
+  // On the list: whatever was saved after the last send. A card read from a live product that nobody touched (0) has nothing to send.
+  return p.sync.sentV === null ? p.sync.v > 0 : p.sync.v > p.sync.sentV;
 }

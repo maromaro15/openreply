@@ -55,7 +55,8 @@ const NEW_TABLES = [
   "PostRead",
   "TelegramChatSeen",
   "TelegramCursor",
-  // The catalog link.
+  // The catalog link, and the cards of its shared list.
+  "CatalogCard",
   "CatalogLink",
   // Brand voice.
   "VoiceCorrection",

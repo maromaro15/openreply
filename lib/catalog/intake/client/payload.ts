@@ -1,5 +1,6 @@
 import { INTAKE_LIMITS, type IntakeProductInput } from "../schema";
 import { safeHex } from "./colour";
+import { serverPhotoId } from "./ids";
 import { blobIdsOf } from "./state";
 import type { Dim, PhoneProduct } from "./types";
 
@@ -30,7 +31,7 @@ export const neededBlobs = (p: PhoneProduct): string[] => {
 
 /** Blob ids of the product with no server id yet. */
 export const blobsToUpload = (p: PhoneProduct, uploaded: Record<string, string>): string[] =>
-  neededBlobs(p).filter((id) => !uploaded[id]);
+  neededBlobs(p).filter((id) => !serverPhotoId(id, uploaded));
 
 /**
  * The product as the server wants it. Every blob must already have a server id
@@ -39,7 +40,7 @@ export const blobsToUpload = (p: PhoneProduct, uploaded: Record<string, string>)
  */
 export function buildProductPayload(p: PhoneProduct, uploaded: Record<string, string>): IntakeProductInput | null {
   if (blobsToUpload(p, uploaded).length) return null;
-  const ref = (id: string) => uploaded[id];
+  const ref = (id: string) => serverPhotoId(id, uploaded);
   const usedCodes = new Set<string>();
   // A colour with neither a code nor a name says nothing: left out. A name alone serves as its code.
   const named = p.colours.filter((c) => c.code.trim() || c.name.trim());
