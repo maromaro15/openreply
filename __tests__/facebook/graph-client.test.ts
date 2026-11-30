@@ -4,6 +4,7 @@ import {
   classifyGraphError,
   debugToken,
   exchangeForLongLivedUserToken,
+  getMessageAttachmentUrl,
   getMessengerProfileName,
   getPagePosts,
   getUserPages,
@@ -210,6 +211,35 @@ describe("Pages and tokens", () => {
     await expect(getMessengerProfileName("psid", PAGE_TOKEN)).resolves.toBe("Amina B.");
     fetchMock.mockResolvedValueOnce(jsonResponse({ error: { code: 230, message: "needs permission" } }, 400));
     await expect(getMessengerProfileName("psid", PAGE_TOKEN)).resolves.toBeNull();
+  });
+
+  it("when the profile is withheld, reads the name from the Page's conversation with the person", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: { code: 100, error_subcode: 2018218, message: "No profile available for this user." } }, 400));
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ data: [{ participants: { data: [{ id: "psid_9", name: "Karim Haddad" }, { id: "PAGE_1", name: "The Page" }] } }] })
+    );
+    await expect(getMessengerProfileName("psid_9", PAGE_TOKEN, "PAGE_1")).resolves.toBe("Karim Haddad");
+    const call = lastCall();
+    expect(call.url.pathname).toMatch(/\/PAGE_1\/conversations$/);
+    expect(Object.fromEntries(call.url.searchParams)).toMatchObject({ platform: "messenger", user_id: "psid_9", fields: "participants" });
+    // Why Meta refused is logged, with its code; the token never is.
+    expect(JSON.stringify(vi.mocked(console.warn).mock.calls)).toContain("code=100 subcode=2018218");
+    expect(JSON.stringify(vi.mocked(console.warn).mock.calls)).not.toContain(PAGE_TOKEN);
+
+    // Refused both ways: no name, and no error.
+    fetchMock.mockResolvedValue(jsonResponse({ error: { code: 10, message: "no permission" } }, 403));
+    await expect(getMessengerProfileName("psid_9", PAGE_TOKEN, "PAGE_1")).resolves.toBeNull();
+  });
+
+  it("reads a fresh link to a message's attachment: a photo's, or a voice message's file", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ id: "m_1", attachments: { data: [{ image_data: { url: "https://scontent.test/p.jpg?oe=7FFFFFFF" } }] } }));
+    await expect(getMessageAttachmentUrl("m_1", PAGE_TOKEN)).resolves.toBe("https://scontent.test/p.jpg?oe=7FFFFFFF");
+    expect(lastCall().url.searchParams.get("fields")).toBe("attachments");
+    fetchMock.mockResolvedValueOnce(jsonResponse({ id: "m_2", attachments: { data: [{ mime_type: "audio/mp4", file_url: "https://cdn.test/a.mp4" }] } }));
+    await expect(getMessageAttachmentUrl("m_2", PAGE_TOKEN)).resolves.toBe("https://cdn.test/a.mp4");
+    fetchMock.mockResolvedValueOnce(jsonResponse({ id: "m_3" }));
+    await expect(getMessageAttachmentUrl("m_3", PAGE_TOKEN)).resolves.toBeNull();
   });
 });
 

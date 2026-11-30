@@ -29,9 +29,8 @@ import {
 } from "./conversations";
 import { classifyEcho, type OpenReplyReference } from "./echoes";
 import { getFacebookAppId } from "./env";
-import { getMessengerProfileName } from "./graph";
+import { learnCustomerName } from "./customer-name";
 import { takeOverConversation } from "./inbox";
-import { pageToken } from "./pages";
 import { queueTranscription } from "./transcription";
 import { IMAGE, parseImageAnalysis, queueImageRecognition } from "./image-recognition";
 import { decodePostbackPayload } from "./postbacks";
@@ -139,22 +138,9 @@ async function processInbound(page: FacebookPage, data: FacebookMessageJob): Pro
   if (isImage && !overLimit) await queueImageRecognition(stored.id);
   await scheduleBotReply(page, conversation, data.mid);
 
-  // The person's name, once: the comment gave it when the thread started
-  // from a private reply; otherwise the profile API, when Meta allows it.
-  if (!conversation.userName && page.status === "ACTIVE") {
-    const inbound = await prisma.facebookMessage.count({
-      where: { conversationId: conversation.id, direction: "INBOUND" },
-    });
-    if (inbound === 1) {
-      const name = await getMessengerProfileName(data.psid, pageToken(page));
-      if (name) {
-        await prisma.facebookConversation.updateMany({
-          where: { id: conversation.id, userName: null },
-          data: { userName: name },
-        });
-      }
-    }
-  }
+  // The person's name: the comment gave it when the thread started from a
+  // private reply; otherwise Meta is asked, while it is missing (./customer-name.ts).
+  await learnCustomerName(conversation, page);
   return "stored";
 }
 

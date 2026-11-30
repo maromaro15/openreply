@@ -7,6 +7,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import BackArrow from "@/components/back-arrow";
+import PhotoLightbox from "@/components/facebook/catalog-review-lightbox";
 import VoiceFromMessage from "@/components/facebook/voice-from-message";
 import Link from "next/link";
 import type { HandoffCategory } from "@/app/generated/prisma/client";
@@ -152,6 +153,10 @@ function MessageBubble({ message, fb, locale, now }: { message: ThreadMessage; f
   const author = authorLabel(message, t);
   const status = statusLabel(message, t);
   const problem = message.sendStatus === "FAILED" || message.sendStatus === "UNCONFIRMED";
+  // A photo is shown and a voice message is played right here; when it cannot be loaded, the label and its link.
+  const [unplayable, setUnplayable] = useState(false);
+  const [zoomed, setZoomed] = useState(false);
+  const media = unplayable ? null : message.mediaPath;
   return (
     <div className={`flex ${outbound ? "justify-end" : "justify-start"}`}>
       <div
@@ -163,7 +168,26 @@ function MessageBubble({ message, fb, locale, now }: { message: ThreadMessage; f
             : "border border-border bg-surface text-foreground"
         } ${problem ? "ring-2 ring-error/60" : ""}`}
       >
-        {attachment && (
+        {media && message.attachmentType === "image" && (
+          <>
+            <button type="button" onClick={() => setZoomed(true)} aria-label={t("Enlarge the photo")} className="block cursor-zoom-in">
+              {/* eslint-disable-next-line @next/next/no-img-element -- Meta's own link, behind this app's redirect */}
+              <img
+                src={media}
+                alt={t("Image")}
+                loading="lazy"
+                decoding="async"
+                onError={() => setUnplayable(true)}
+                className="max-h-64 max-w-full rounded object-contain"
+              />
+            </button>
+            <PhotoLightbox url={zoomed ? media : null} onClose={() => setZoomed(false)} />
+          </>
+        )}
+        {media && message.attachmentType === "audio" && (
+          <audio controls preload="none" src={media} onError={() => setUnplayable(true)} aria-label={t("Voice message")} className="w-64 max-w-full" />
+        )}
+        {attachment && !media && (
           <p className="flex flex-wrap items-center gap-1.5">
             <span aria-hidden="true">{attachment.mark}</span>
             <span>{t(attachment.label)}</span>

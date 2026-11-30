@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { prisma } from "@/lib/db/client";
 import { jsonError, requireWorkspace } from "@/lib/agency/http";
+import { learnCustomerName } from "@/lib/facebook/customer-name";
 import {
   getConversationThread,
   markConversationRead,
@@ -16,7 +17,18 @@ export const dynamic = "force-dynamic";
 export async function GET(request: NextRequest, { params }: RouteProps) {
   const context = await requireWorkspace(request, "MEMBER");
   if (context instanceof Response) return context;
-  const thread = await getConversationThread(context.workspaceId, (await params).id);
+  const { id } = await params;
+  // A customer Meta gave no name for yet: asked again when the conversation is opened (at most twice a day).
+  const nameless = await prisma.facebookConversation.findFirst({
+    where: { id, workspaceId: context.workspaceId, userName: null },
+    select: { id: true, psid: true, userName: true, page: { select: { pageId: true, status: true, accessToken: true } } },
+  });
+  if (nameless) {
+    await learnCustomerName(nameless, nameless.page).catch((error) =>
+      console.error("[Facebook] Customer name not learned:", error instanceof Error ? error.message : error)
+    );
+  }
+  const thread = await getConversationThread(context.workspaceId, id);
   if (!thread) return jsonError(404, "Conversation not found.");
   return NextResponse.json({ success: true, data: thread });
 }

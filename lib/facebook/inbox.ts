@@ -21,6 +21,7 @@ import { prisma } from "@/lib/db/client";
 import { HANDOFF_CATEGORIES } from "@/lib/handoff/categories";
 import { DEFAULT_ORDER_FIELDS, orderSummary, parseOrderDraft, type OrderFieldValue } from "@/lib/bot/order";
 import { IMAGE, parseImageAnalysis } from "./image-recognition";
+import { mediaPath } from "./media";
 import { humanReplyPolicy, standardWindowEndsAt } from "./window";
 
 // ─── Who answers ────────────────────────────────────────────────────────────
@@ -251,6 +252,8 @@ export function serializeMessage(message: FacebookMessage, people: Map<string, P
     text: message.text,
     attachmentType: message.attachmentType,
     attachmentUrl: message.attachmentUrl,
+    /** A photo or a voice message, shown or played inside the conversation (./media.ts). */
+    mediaPath: mediaPath(message),
     transcript: message.transcript,
     transcriptStatus: message.transcriptStatus,
     sendStatus: message.sendStatus,

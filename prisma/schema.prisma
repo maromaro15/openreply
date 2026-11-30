@@ -647,6 +647,8 @@ model FacebookConversation {
   /// Page-scoped user ID.
   psid             String
   userName         String?
+  /// When Meta was last asked for the name: asked again while it is missing, at most twice a day.
+  userNameCheckedAt DateTime?
   mode             FacebookConversationMode @default(BOT)
   modeReason       FacebookModeReason?
   modeChangedAt    DateTime?

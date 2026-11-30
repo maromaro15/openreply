@@ -210,7 +210,11 @@ describe("GET /api/facebook/conversations/[id]", () => {
     });
     const response = await threadRoute(request(`${BASE}/conv_1`), params("conv_1"));
     const body = await response.json();
-    expect(db.facebookConversation.findFirst.mock.calls[0][0].where).toEqual({ id: "conv_1", workspaceId: "ws_a" });
+    // First a look for a customer Meta gave no name for yet, then the thread: both inside the brand.
+    expect(db.facebookConversation.findFirst.mock.calls.map(([query]) => query.where)).toEqual([
+      { id: "conv_1", workspaceId: "ws_a", userName: null },
+      { id: "conv_1", workspaceId: "ws_a" },
+    ]);
     expect(body.data.messages.map((message: { id: string }) => message.id)).toEqual(["m1", "m2"]);
     expect(body.data.events[0]).toMatchObject({ type: "HUMAN_TAKEOVER", reason: "META_REPLY" });
     expect(body.data.conversation).toMatchObject({

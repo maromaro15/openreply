@@ -184,17 +184,29 @@ describe("a message from a person", () => {
     expect(db.facebookMessage.create).toHaveBeenCalledTimes(1);
   });
 
-  it("looks the name up once, on the person's first message", async () => {
+  it("asks Meta for a missing name, and not again for half a day", async () => {
     await processMessageJob(job());
-    expect(graph.getMessengerProfileName).toHaveBeenCalledWith("psid_1", "PAGE_TOKEN");
+    // The conversation is claimed first: asked never, or more than twelve hours ago.
+    expect(db.facebookConversation.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "conv_1",
+        userName: null,
+        OR: [{ userNameCheckedAt: null }, { userNameCheckedAt: { lt: new Date(NOW.getTime() - 12 * 60 * 60_000) } }],
+      },
+      data: { userNameCheckedAt: NOW },
+    });
+    // The profile first, then the Page's conversation with the person.
+    expect(graph.getMessengerProfileName).toHaveBeenCalledWith("psid_1", "PAGE_TOKEN", "1001");
     expect(db.facebookConversation.updateMany).toHaveBeenCalledWith({
       where: { id: "conv_1", userName: null },
       data: { userName: "Amina Benali" },
     });
 
+    // Asked a moment ago: the claim finds nothing, and Meta is left alone.
     vi.clearAllMocks();
-    db.facebookConversation.updateMany.mockResolvedValue({ count: 1 });
-    db.facebookMessage.count.mockResolvedValue(2);
+    db.facebookConversation.updateMany.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
+      count: "userNameCheckedAt" in data ? 0 : 1,
+    }));
     await processMessageJob(job({ mid: "m_in_2" }));
     expect(graph.getMessengerProfileName).not.toHaveBeenCalled();
   });
@@ -202,7 +214,6 @@ describe("a message from a person", () => {
   it("keeps the commenter's name when the thread started from a comment", async () => {
     db.facebookConversation.findUnique.mockResolvedValue(conversation({ userName: "Amina B." }));
     await processMessageJob(job());
-    expect(db.facebookMessage.count).not.toHaveBeenCalled();
     expect(graph.getMessengerProfileName).not.toHaveBeenCalled();
   });
 

@@ -31,6 +31,7 @@ const KNOWN_BRANCH_MIGRATIONS = [
   "20261128120000_image_recognition",
   "20261201090000_catalog_link",
   "20261201120000_owner_questions",
+  "20261202090000_conversation_name_checked",
 ];
 
 const directories = readdirSync(MIGRATIONS_DIR, { withFileTypes: true })

@@ -128,6 +128,34 @@ describe.skipIf(!databaseUrl)("Messenger messages on PostgreSQL", () => {
     });
   }
 
+  it("a customer Meta gave no name for is asked about again, at most twice a day, until the name comes", async () => {
+    const { learnCustomerName, NAME_RETRY_MS } = await import("../../lib/facebook/customer-name");
+    // The first message: Meta refuses.
+    await processMessageJob(job({ psid: "p_name", mid: "m_name_1" }));
+    expect(graph.getMessengerProfileName.mock.calls).toEqual([["p_name", "PAGE_TOKEN", "1001"]]);
+    let conversation = await conversationOf("p_name");
+    expect(conversation.userName).toBeNull();
+    expect(conversation.userNameCheckedAt).toBeInstanceOf(Date);
+
+    // The next message, and three people opening the conversation at once: Meta is left alone.
+    graph.getMessengerProfileName.mockResolvedValue("Amina Benali");
+    await processMessageJob(job({ psid: "p_name", mid: "m_name_2" }));
+    const page = await state.db.facebookPage.findUniqueOrThrow({ where: { id: "fp_a" } });
+    await Promise.all([0, 1, 2].map(() => learnCustomerName(conversation, page)));
+    expect(graph.getMessengerProfileName).toHaveBeenCalledTimes(1);
+
+    // Half a day later, three at once again: asked once, and the name is kept.
+    const later = new Date(Date.now() + NAME_RETRY_MS + 60_000);
+    const names = await Promise.all([0, 1, 2].map(() => learnCustomerName(conversation, page, later)));
+    expect(graph.getMessengerProfileName).toHaveBeenCalledTimes(2);
+    expect(names.filter(Boolean)).toEqual(["Amina Benali"]);
+    conversation = await conversationOf("p_name");
+    expect(conversation.userName).toBe("Amina Benali");
+    // Known now: never asked again.
+    await expect(learnCustomerName(conversation, page, new Date(later.getTime() + 2 * NAME_RETRY_MS))).resolves.toBe("Amina Benali");
+    expect(graph.getMessengerProfileName).toHaveBeenCalledTimes(2);
+  });
+
   it("stores a message once and counts it once, however many jobs bring it", async () => {
     const same = job({ psid: "p_dup", mid: "m_dup" });
     const outcomes = await Promise.all([0, 1, 2, 3].map(() => processMessageJob(same)));

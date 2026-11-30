@@ -514,12 +514,24 @@ export async function replyToComment(
   });
 }
 
+/** Why Meta refused, for the log: its code, subcode and words. Never a token. */
+function refusal(error: unknown): string {
+  return error instanceof FacebookApiError
+    ? `code=${error.code ?? "-"} subcode=${error.subcode ?? "-"} ${error.message}`
+    : error instanceof Error
+      ? error.message
+      : String(error);
+}
+
 /**
- * A person's name from the Messenger profile API. Meta may withhold it for
- * people without a role on the app until the app is approved for it, so a
- * failure is not an error: the caller falls back to a generic label.
+ * A person's name. First the Messenger profile API: Meta withholds it for
+ * people without a role on the app until the app is approved for it
+ * ("Business Asset User Profile Access"). Then, when `pageId` is given, the
+ * Page's own conversation with the person, whose participants carry their
+ * names. A failure is not an error: the caller falls back to a generic
+ * label, and the refusal is logged so the reason can be read.
  */
-export async function getMessengerProfileName(psid: string, token: string): Promise<string | null> {
+export async function getMessengerProfileName(psid: string, token: string, pageId?: string): Promise<string | null> {
   try {
     const profile = await graphRequest<{ name?: string; first_name?: string; last_name?: string }>({
       path: encodeURIComponent(psid),
@@ -530,10 +542,38 @@ export async function getMessengerProfileName(psid: string, token: string): Prom
     const name =
       profile.name?.trim() ||
       [profile.first_name, profile.last_name].filter(Boolean).join(" ").trim();
-    return name || null;
-  } catch {
+    if (name) return name;
+  } catch (error) {
+    console.warn("[Facebook] Meta did not give a customer's profile name:", refusal(error));
+  }
+  if (!pageId) return null;
+  try {
+    const found = await graphRequest<{ data?: { participants?: { data?: { id?: string; name?: string }[] } }[] }>({
+      path: `${encodeURIComponent(pageId)}/conversations`,
+      token,
+      query: { platform: "messenger", user_id: psid, fields: "participants" },
+      timeoutMs: 8_000,
+    });
+    const people = found.data?.[0]?.participants?.data ?? [];
+    const person = people.find((entry) => entry.id === psid) ?? people.find((entry) => entry.id && entry.id !== pageId);
+    return person?.name?.trim() || null;
+  } catch (error) {
+    console.warn("[Facebook] Meta did not give a conversation's participants:", refusal(error));
     return null;
   }
+}
+
+/**
+ * A fresh link to a message's first attachment (a photo, a voice message, a
+ * file), read from the message itself: the links Meta sends with the webhook
+ * stop working after a few days.
+ */
+export async function getMessageAttachmentUrl(mid: string, token: string): Promise<string | null> {
+  const message = await graphRequest<{
+    attachments?: { data?: { image_data?: { url?: string }; video_data?: { url?: string }; file_url?: string }[] };
+  }>({ path: encodeURIComponent(mid), token, query: { fields: "attachments" }, timeoutMs: 8_000 });
+  const first = message.attachments?.data?.[0];
+  return first?.image_data?.url ?? first?.video_data?.url ?? first?.file_url ?? null;
 }
 
 /** Split long text into Messenger-sized parts, preferring line and word breaks. */
