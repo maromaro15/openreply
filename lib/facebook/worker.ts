@@ -19,7 +19,7 @@ import { processRecognizeJob } from "./image-recognition";
 import { processPostsJob } from "@/lib/knowledge/jobs/posts";
 import { processConversationsJob } from "@/lib/knowledge/jobs/conversations";
 import { processLearnJob } from "@/lib/knowledge/jobs/learn";
-import { processOwnerAnswerJob, processOwnerHandoffJob, processOwnerRemindJob } from "@/lib/questions/jobs";
+import { processOwnerAnswerJob, processOwnerHandoffJob, processOwnerRemindJob, processOwnerTeamJob } from "@/lib/questions/jobs";
 import {
   ALERT_SEND_JOB,
   FACEBOOK_QUEUE,
@@ -35,6 +35,7 @@ import {
   OWNER_ANSWER_JOB,
   OWNER_HANDOFF_JOB,
   OWNER_REMIND_JOB,
+  OWNER_TEAM_JOB,
   type OwnerQuestionJob,
   type AlertSendJob,
   type FacebookBotReplyJob,
@@ -77,6 +78,8 @@ export async function dispatchFacebookJob(job: Job<FacebookJob>): Promise<string
       return processOwnerRemindJob(job as Job<OwnerQuestionJob>);
     case OWNER_HANDOFF_JOB:
       return processOwnerHandoffJob(job as Job<OwnerQuestionJob>);
+    case OWNER_TEAM_JOB:
+      return processOwnerTeamJob(job as Job<OwnerQuestionJob>);
     default:
       console.warn(`[Facebook worker] Unknown job "${job.name}" (${job.id}) skipped`);
       return "unknown_job";

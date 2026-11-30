@@ -1310,10 +1310,12 @@ model OwnerQuestion {
   category         String?
   /// The question in one short line.
   question         String
-  /// OPEN | ANSWERED | HANDED_OFF (nobody answered in time: the waiting conversations went to a person).
+  /// OPEN | ANSWERED | HANDED_OFF (nobody answered in time: the waiting conversations went to a person)
+  /// | TEAM_ANSWERED (a person of the team answered the buyer themselves: `answer` is what they wrote,
+  /// kept for the next buyers only when a recipient asks for it).
   status           String    @default("OPEN")
   answer           String?
-  /// The Telegram chat that answered first, and the person's name there.
+  /// The Telegram chat that answered first (or, after TEAM_ANSWERED, the one that kept the answer), and the person's name there.
   answeredByChatId String?
   answeredByName   String?
   answeredAt       DateTime?
@@ -1338,7 +1340,7 @@ model OwnerQuestionWaiter {
   /// The buyer's words as written, quoted back with the answer.
   buyerText      String
   /// PENDING until the answer's send is claimed; then SENT, UNCONFIRMED, FAILED, or SKIPPED
-  /// (the 24-hour window closed, or a person has the conversation).
+  /// (the 24-hour window closed, or a person has the conversation). TEAM: a person answered this buyer first.
   delivery       String    @default("PENDING")
   /// The buyer asked again while waiting and was told, once, that the answer is still awaited.
   toldWaitingAt  DateTime?

@@ -17,6 +17,7 @@ import { getBotDebounceMs } from "@/lib/ai/env";
 import { scheduleBotResume } from "./bot-resume";
 import { prisma } from "@/lib/db/client";
 import { queueHandoffLearning } from "@/lib/knowledge/jobs/learn";
+import { closeForTeamReply } from "@/lib/questions/ask";
 import { learnVoiceFromReply } from "@/lib/voice/store";
 import { privateReplyTranscript } from "./comments";
 import {
@@ -359,6 +360,8 @@ async function recordExternalReply(page: FacebookPage, data: FacebookMessageJob)
   // They read the conversation where they answered it.
   await prisma.facebookConversation.update({ where: { id: conversation.id }, data: { unreadCount: 0 } });
   await takeOverConversation(conversation.id, { reason: "META_REPLY" });
+  // A question this buyer waited on the brand owner for is answered now.
+  await closeForTeamReply(conversation.id, data.text);
   // A person answering a handoff may have taught something: queue a look at it.
   await queueHandoffLearning({ id: stored.id, text: data.text }, conversation);
   await learnVoiceFromReply(stored.id);

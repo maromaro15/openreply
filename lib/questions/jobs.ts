@@ -1,7 +1,9 @@
 /**
  * What follows a question put to the brand owner (docs/plan-change-4.md):
- * the answer sent to every buyer waiting for it, the one reminder, and the
- * handoff to a person when nobody answered. Three jobs of the Facebook queue.
+ * the answer sent to every buyer waiting for it, the one reminder, the
+ * handoff to a person when nobody answered, and the word to the recipients
+ * when a person of the team answered the buyer first. Four jobs of the
+ * Facebook queue.
  *
  * Each buyer gets the answer once: the waiter's row is claimed (PENDING to
  * SENDING) before anything leaves, like a bot reply, so a retried job never
@@ -17,6 +19,7 @@ import { handOffLater, sendBotNotice } from "@/lib/facebook/bot-reply";
 import { getFacebookQueue, OWNER_HANDOFF_JOB, OWNER_REMIND_JOB, ownerJobId, type OwnerQuestionJob } from "@/lib/facebook/queue";
 import { isBotWindowOpen } from "@/lib/facebook/window";
 import { HANDOFF_DELAY_MS } from "./ask";
+import { tellTeamAnswered } from "./telegram";
 
 /** The buyer's question, then the owner's words as written: no model, so nothing can be added. */
 export function answerText(buyerText: string, answer: string): string {
@@ -160,4 +163,19 @@ export async function processOwnerHandoffJob(job: Job<OwnerQuestionJob>): Promis
     await prisma.ownerQuestionWaiter.updateMany({ where: { id: waiter.id, delivery: "PENDING" }, data: { delivery: "HANDED_OFF" } });
   }
   return `handed off ${handed} of ${question.waiters.length}`;
+}
+
+// ─── A person answered the buyer first ──────────────────────────────────────
+
+/**
+ * A person of the team answered the buyer themselves and ./ask.ts closed the
+ * question: every chat that holds it is told, once (the job has a fixed ID).
+ */
+export async function processOwnerTeamJob(job: Job<OwnerQuestionJob>): Promise<string> {
+  const question = await prisma.ownerQuestion.findUnique({ where: { id: job.data.questionId } });
+  if (!question || question.status !== "TEAM_ANSWERED") return "skipped";
+  const token = await telegramBotToken(question.workspaceId);
+  if (!token) return "skipped";
+  await tellTeamAnswered(token, question);
+  return "told";
 }

@@ -21,7 +21,7 @@ import { normalizeCode } from "@/lib/catalog/codes";
 import type { CatalogProduct } from "@/lib/catalog/prompt";
 import { prisma } from "@/lib/db/client";
 import { isUniqueViolation } from "@/lib/facebook/conversations";
-import { getFacebookQueue, OWNER_ANSWER_JOB, OWNER_REMIND_JOB, ownerJobId } from "@/lib/facebook/queue";
+import { getFacebookQueue, OWNER_ANSWER_JOB, OWNER_REMIND_JOB, OWNER_TEAM_JOB, ownerJobId } from "@/lib/facebook/queue";
 import { categoryKey } from "./saved";
 
 /** Said once to a buyer who asks again before the answer came. */
@@ -31,6 +31,10 @@ export const REMINDER_DELAY_MS = 30 * 60_000;
 export const HANDOFF_DELAY_MS = 30 * 60_000;
 /** The open questions the model is shown, to tell a repeated question from a new one. */
 const MAX_OPEN_SHOWN = 20;
+/** Who answered, when a person of the team wrote to the buyer themselves. */
+export const TEAM_NAME = "الفريق";
+/** Kept as the answer when what the team sent had no words (a photo, a voice note): nothing to keep. */
+export const TEAM_NO_TEXT = "(مرفق بلا كتابة)";
 
 export interface AskSetup {
   token: string;
@@ -123,8 +127,11 @@ function aboutOf(asked: { product: string; colour: string }, products: CatalogPr
   };
 }
 
-/** The question as a recipient reads it: the product, the colour, the category, then the buyer's own words. */
-export function questionHtml(question: Pick<OwnerQuestion, "productName" | "colour" | "category">, buyerText: string): string {
+/**
+ * The question as a recipient reads it: the product, the colour, the category, then the buyer's own words.
+ * `closed` is who settled it: the message then says so instead of asking for an answer.
+ */
+export function questionHtml(question: Pick<OwnerQuestion, "productName" | "colour" | "category">, buyerText: string, closed?: string): string {
   const line = (label: string, value: string | null) => (value ? `${label}: ${escapeTelegramHtml(value)}` : null);
   return [
     "❓ <b>سؤال من زبون</b>",
@@ -135,7 +142,7 @@ export function questionHtml(question: Pick<OwnerQuestion, "productName" | "colo
     "",
     `«${escapeTelegramHtml(buyerText)}»`,
     "",
-    "جاوب بـ Reply على هذي الرسالة.",
+    closed ? `✓ <b>تسكّر</b>: ${escapeTelegramHtml(closed)}` : "جاوب بـ Reply على هذي الرسالة.",
   ]
     .filter((part) => part !== null)
     .join("\n");
@@ -255,4 +262,39 @@ export async function askOwner(input: {
     { jobId: ownerJobId("remind", question.id), delay: REMINDER_DELAY_MS }
   );
   return asking;
+}
+
+// ─── A person answered the buyer first ──────────────────────────────────────
+
+/**
+ * A person of the team answered the buyer themselves, from the inbox or on
+ * the Page: this buyer waits for the owner no longer. A question nobody else
+ * waits for is closed with what the person wrote, so neither the reminder
+ * nor the handoff follows, and its recipients are told (./jobs.ts). Nothing
+ * is kept on its own: a person's message is not always the answer.
+ *
+ * Never throws: the person's reply went out whatever happens here.
+ */
+export async function closeForTeamReply(conversationId: string, text: string | null | undefined): Promise<void> {
+  try {
+    const waiting = await prisma.ownerQuestionWaiter.findMany({
+      where: { conversationId, delivery: "PENDING", question: { status: "OPEN" } },
+      select: { id: true, questionId: true },
+    });
+    for (const waiter of waiting) {
+      await prisma.ownerQuestionWaiter.updateMany({ where: { id: waiter.id, delivery: "PENDING" }, data: { delivery: "TEAM" } });
+      // Another buyer still waits for the owner's answer: the question stays open for them.
+      if ((await prisma.ownerQuestionWaiter.count({ where: { questionId: waiter.questionId, delivery: "PENDING" } })) > 0) continue;
+      // Only a question still open: an owner's answer in the same second wins, and is told the usual way.
+      const closed = await prisma.ownerQuestion.updateMany({
+        where: { id: waiter.questionId, status: "OPEN" },
+        data: { status: "TEAM_ANSWERED", answer: text?.trim().slice(0, 1000) || TEAM_NO_TEXT, answeredByName: TEAM_NAME, answeredAt: new Date() },
+      });
+      if (closed.count === 1) {
+        await getFacebookQueue().add(OWNER_TEAM_JOB, { questionId: waiter.questionId }, { jobId: ownerJobId("team", waiter.questionId) });
+      }
+    }
+  } catch (error) {
+    console.error("[Owner questions] A team reply did not close its question:", error instanceof Error ? error.message : error);
+  }
 }

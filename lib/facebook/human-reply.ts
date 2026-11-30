@@ -8,6 +8,7 @@
  */
 import { prisma } from "@/lib/db/client";
 import { queueHandoffLearning } from "@/lib/knowledge/jobs/learn";
+import { closeForTeamReply } from "@/lib/questions/ask";
 import { learnVoiceFromReply } from "@/lib/voice/store";
 import { messageMetadata } from "./echoes";
 import { FacebookApiError, MESSENGER_TEXT_LIMIT, sendMessage, type SendResult } from "./graph";
@@ -100,6 +101,8 @@ export async function sendHumanReply({
   }
   await touchLastMessage(conversation.id, sentAt, messagePreview(text), "OUTBOUND");
   await prisma.facebookConversation.update({ where: { id: conversation.id }, data: { unreadCount: 0 } });
+  // A question this buyer waited on the brand owner for is answered now.
+  await closeForTeamReply(conversation.id, text);
   // A person answering a handoff may have taught something: queue a look at it.
   await queueHandoffLearning({ id: row.id, text }, conversation);
   // And the way they said it, when the brand saves its replies as voice examples.

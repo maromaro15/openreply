@@ -140,6 +140,8 @@ export const OWNER_ANSWER_JOB = "owner-answer";
 export const OWNER_REMIND_JOB = "owner-remind";
 /** Nobody answered 30 minutes after the reminder: the waiting conversations go to a person. */
 export const OWNER_HANDOFF_JOB = "owner-handoff";
+/** A person from the team answered the buyer themselves: the recipients are told the question is closed. */
+export const OWNER_TEAM_JOB = "owner-team";
 
 /** An OwnerQuestion row. */
 export interface OwnerQuestionJob {
@@ -216,7 +218,7 @@ export function messageJobId(pageId: string, mid: string, kind: FacebookMessageJ
   return `${kind === "echo" ? "fbe" : "fbm"}_${jobIdPart(pageId)}_${Buffer.from(mid).toString("base64url")}`;
 }
 
-export function ownerJobId(kind: "answer" | "remind" | "handoff", questionId: string, again = ""): string {
+export function ownerJobId(kind: "answer" | "remind" | "handoff" | "team", questionId: string, again = ""): string {
   return `oq${kind[0]}_${jobIdPart(questionId)}${again ? `_${jobIdPart(again)}` : ""}`;
 }
 

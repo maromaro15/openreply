@@ -4,8 +4,9 @@
  *
  * What rests on the database: one question however often a job runs, the
  * first answer winning, each waiting buyer getting it once, one reminder,
- * one handoff when nobody answered, and a kept answer showing on its own
- * category's products only.
+ * one handoff when nobody answered, a kept answer showing on its own
+ * category's products only, and a question closing when a person of the
+ * team answers the buyer themselves.
  *
  * The tests share one brand and run in order: each builds on the questions
  * the ones before it left.
@@ -62,22 +63,25 @@ import { normalizeCode } from "../../lib/catalog/codes";
 import { processBotReplyJob } from "../../lib/facebook/bot-reply";
 import { FacebookApiError } from "../../lib/facebook/graph";
 import { handOffConversation } from "../../lib/facebook/handoff";
+import { sendHumanReply } from "../../lib/facebook/human-reply";
 import { processMessageJob } from "../../lib/facebook/messages";
 import {
   OWNER_ANSWER_JOB,
   OWNER_HANDOFF_JOB,
   OWNER_REMIND_JOB,
+  OWNER_TEAM_JOB,
   ownerJobId,
   type FacebookBotReplyJob,
   type FacebookMessageJob,
   type OwnerQuestionJob,
 } from "../../lib/facebook/queue";
-import { HANDOFF_DELAY_MS, REMINDER_DELAY_MS, STILL_WAITING_MESSAGE } from "../../lib/questions/ask";
+import { HANDOFF_DELAY_MS, REMINDER_DELAY_MS, STILL_WAITING_MESSAGE, TEAM_NO_TEXT } from "../../lib/questions/ask";
 import {
   answerText,
   processOwnerAnswerJob,
   processOwnerHandoffJob,
   processOwnerRemindJob,
+  processOwnerTeamJob,
   reminderDelayMs,
   unansweredReason,
 } from "../../lib/questions/jobs";
@@ -375,11 +379,22 @@ describe.skipIf(!databaseUrl)("Questions to the brand owner on PostgreSQL", () =
     expect(await state.db.savedAnswer.findMany()).toEqual([
       expect.objectContaining({ workspaceId: "ws_a", category: "ورق جدران", productId: null, question: WASHABLE, answer: WASHABLE_ANSWER, isActive: true }),
     ]);
-    // The other recipient is told; the one who answered reads where it was kept, with the two buttons.
+    // The other recipient reads who answered, and what, under the question; the one who answered reads where it
+    // was kept, with the two buttons.
+    const [in111, in222] = [await askedIn(question.id, "111"), await askedIn(question.id, "222")];
     expect(told()).toEqual([
-      ["222", expect.stringContaining("تجاوب من عند Amine")],
+      ["222", `✓ جاوب عليه Amine:\n«${WASHABLE_ANSWER}»`],
       ["111", expect.stringContaining("تحفظ لكل منتوجات الفئة «ورق جدران»")],
     ]);
+    expect(telegram.telegramSendMessage.mock.calls[0][1]).toMatchObject({ replyTo: in222 });
+    // The question is closed in both chats: its own message says who answered instead of asking for an answer.
+    const closed = telegram.telegramEditMessage.mock.calls.map(([, edit]) => [edit.chatId, edit.messageId, edit.html]);
+    expect(closed).toEqual([
+      ["111", in111, expect.stringContaining("تسكّر</b>: جاوب عليه Amine")],
+      ["222", in222, expect.stringContaining("تسكّر</b>: جاوب عليه Amine")],
+    ]);
+    expect(closed[1][2]).toContain("«واش ورق جدران فاخر 88-01 يتغسل بالماء؟»");
+    expect(closed[1][2]).not.toContain("جاوب بـ Reply");
     expect(telegram.telegramSendMessage.mock.calls[1][1]).toMatchObject({
       replyTo: first.message!.messageId,
       choices: [
@@ -660,6 +675,127 @@ describe.skipIf(!databaseUrl)("Questions to the brand owner on PostgreSQL", () =
     expect(await conversationOf("p_10")).toMatchObject({ mode: "HUMAN", needsHuman: true, handoffCategory: "NOT_IN_KB" });
     expect(await questionOf("واش كاين توصيل لتمنراست؟")).toMatchObject({ status: "HANDED_OFF" });
     expect(queue.add.mock.calls.filter(([name]) => name === OWNER_REMIND_JOB)).toEqual([]);
+  });
+
+  const OVER_TILES = "الباركي يتركّب فوق الزليج؟";
+  const OVER_TILES_ANSWER = "إيه يتركّب فوق الزليج عادي";
+
+  it("a person of the team answers in the inbox: the question closes, the recipients are told, and nothing is kept until one of them asks", async () => {
+    notKnown({ question: OVER_TILES, product: "باركي" });
+    await expect(buyerAsks("p_20", "الباركي نركّبو فوق الزليج؟")).resolves.toBe("asked_owner");
+    const question = await questionOf(OVER_TILES);
+    const conversation = await conversationOf("p_20");
+    const [in111, in222] = [await askedIn(question.id, "111"), await askedIn(question.id, "222")];
+    const reply = (text: string) => sendHumanReply({ workspaceId: "ws_a", userId: "owner", conversationId: conversation.id, text });
+    const teamJobs = () => queue.add.mock.calls.filter(([name]) => name === OWNER_TEAM_JOB);
+    vi.clearAllMocks();
+
+    await expect(reply(OVER_TILES_ANSWER)).resolves.toMatchObject({ ok: true });
+    expect(await questionOf(OVER_TILES)).toMatchObject({
+      status: "TEAM_ANSWERED",
+      answer: OVER_TILES_ANSWER,
+      answeredByName: "الفريق",
+      answeredByChatId: null,
+      waiters: [expect.objectContaining({ conversationId: conversation.id, delivery: "TEAM" })],
+    });
+    expect(teamJobs()).toEqual([[OWNER_TEAM_JOB, { questionId: question.id }, { jobId: ownerJobId("team", question.id) }]]);
+    // A person's message is not always the answer: nothing is kept on its own.
+    expect(await state.db.savedAnswer.count({ where: { questionId: question.id } })).toBe(0);
+    // What the person writes next changes nothing.
+    await expect(reply("مرحبا بيك")).resolves.toMatchObject({ ok: true });
+    expect(await questionOf(OVER_TILES)).toMatchObject({ answer: OVER_TILES_ANSWER });
+    expect(teamJobs()).toHaveLength(1);
+
+    // Every recipient reads it under the question, with the button that keeps it.
+    await expect(processOwnerTeamJob(ownerJob(question.id))).resolves.toBe("told");
+    const note = { html: `✓ جاوب عليه الفريق في المحادثة:\n«${OVER_TILES_ANSWER}»`, choices: [{ text: "احفظ هذا الجواب", data: `oq:s:${question.id}` }] };
+    expect(telegram.telegramSendMessage.mock.calls.map(([, sent]) => sent)).toEqual([
+      { chatId: "111", replyTo: in111, ...note },
+      { chatId: "222", replyTo: in222, ...note },
+    ]);
+    expect(telegram.telegramEditMessage.mock.calls.map(([, edit]) => [edit.chatId, edit.messageId])).toEqual([
+      ["111", in111],
+      ["222", in222],
+    ]);
+    expect(telegram.telegramEditMessage.mock.calls[0][1].html).toContain("تسكّر</b>: جاوب عليه الفريق في المحادثة");
+
+    // Neither the reminder nor the handoff follows.
+    vi.clearAllMocks();
+    await expect(processOwnerRemindJob(ownerJob(question.id), DAY)).resolves.toBe("skipped");
+    await expect(processOwnerHandoffJob(ownerJob(question.id))).resolves.toBe("skipped");
+    expect(telegram.telegramSendMessage).not.toHaveBeenCalled();
+    expect(queue.add).not.toHaveBeenCalled();
+
+    // An answer written on Telegram afterwards: the question is settled, nothing is sent or kept.
+    await answer(tgMessage("222", "لا", { replyToMessageId: in222 }));
+    expect(told()).toEqual([["222", expect.stringContaining(`تجاوب من قبل: «${OVER_TILES_ANSWER}»`)]]);
+    expect(queue.add).not.toHaveBeenCalled();
+    expect(await state.db.savedAnswer.count({ where: { questionId: question.id } })).toBe(0);
+
+    // "Keep this answer": kept for the category, and whoever pressed chooses where from then on.
+    vi.clearAllMocks();
+    await answer(tgButton("222", `oq:s:${question.id}`));
+    expect(await state.db.savedAnswer.findMany({ where: { questionId: question.id } })).toEqual([
+      expect.objectContaining({ category: "أرضيات", productId: null, question: OVER_TILES, answer: OVER_TILES_ANSWER, isActive: true }),
+    ]);
+    expect(await questionOf(OVER_TILES)).toMatchObject({ status: "TEAM_ANSWERED", answeredByChatId: "222" });
+    expect(telegram.telegramEditMessage).toHaveBeenCalledWith("TG_TOKEN", {
+      chatId: "222",
+      messageId: 77,
+      html: expect.stringContaining("تحفظ لكل منتوجات الفئة «أرضيات»"),
+      choices: [
+        { text: "لهذا المنتوج برك", data: `oq:p:${question.id}` },
+        { text: "ما تحفظوش", data: `oq:n:${question.id}` },
+      ],
+    });
+    expect((await keptOn()).p_floor).toContain(OVER_TILES_ANSWER);
+    // The other recipient presses the same button: it is kept already.
+    await answer(tgButton("111", `oq:s:${question.id}`));
+    expect(telegram.telegramAnswerCallback).toHaveBeenLastCalledWith("TG_TOKEN", expect.any(String), "تحفظ من قبل.");
+    expect(await state.db.savedAnswer.count({ where: { questionId: question.id } })).toBe(1);
+    await answer(tgButton("222", `oq:n:${question.id}`));
+    expect(await state.db.savedAnswer.count({ where: { questionId: question.id } })).toBe(0);
+  });
+
+  it("a person answers on the Page itself: a question another buyer waits for stays open, and an answer without words offers nothing to keep", async () => {
+    const GLUE = "واش الباركي يحتاج غراء؟";
+    notKnown({ question: GLUE, product: "باركي" });
+    await expect(buyerAsks("p_21", "الباركي يحتاج غراء؟")).resolves.toBe("asked_owner");
+    const question = await questionOf(GLUE);
+    const first = await conversationOf("p_21");
+    // A second buyer waits for the same answer.
+    await processMessageJob(message({ psid: "p_22", text: "سلام" }));
+    const second = await conversationOf("p_22");
+    await state.db.ownerQuestionWaiter.create({ data: { questionId: question.id, conversationId: second.id, buyerText: "يحتاج غراء؟" } });
+    const teamJobs = () => queue.add.mock.calls.filter(([name]) => name === OWNER_TEAM_JOB);
+    vi.clearAllMocks();
+
+    // Someone answers the first buyer from Meta Business Suite: it comes back as an echo.
+    await expect(processMessageJob(message({ psid: "p_21", kind: "echo", text: "لا، يتركّب بلا غراء", appId: "424242" }))).resolves.toBe("human_reply");
+    expect(await conversationOf("p_21")).toMatchObject({ mode: "HUMAN", needsHuman: false });
+    let settled = await questionOf(GLUE);
+    expect(settled).toMatchObject({ status: "OPEN", answer: null });
+    expect(Object.fromEntries(settled.waiters.map((waiter) => [waiter.conversationId, waiter.delivery]))).toEqual({
+      [first.id]: "TEAM",
+      [second.id]: "PENDING",
+    });
+    expect(teamJobs()).toEqual([]);
+
+    // The last buyer who waits gets a photo from the team: closed, with nothing to keep.
+    await processMessageJob(
+      message({ psid: "p_22", kind: "echo", text: undefined, attachments: [{ type: "image", url: "https://cdn.test/a.jpg" }], appId: "424242" })
+    );
+    settled = await questionOf(GLUE);
+    expect(settled).toMatchObject({ status: "TEAM_ANSWERED", answer: TEAM_NO_TEXT });
+    expect(teamJobs()).toHaveLength(1);
+    await expect(processOwnerTeamJob(ownerJob(question.id))).resolves.toBe("told");
+    expect(told()).toEqual([
+      ["111", expect.stringContaining("بعث مرفق بلا كتابة")],
+      ["222", expect.stringContaining("بعث مرفق بلا كتابة")],
+    ]);
+    expect(telegram.telegramSendMessage.mock.calls.every(([, sent]) => !sent.choices?.length)).toBe(true);
+    await answer(tgButton("111", `oq:s:${question.id}`));
+    expect(await state.db.savedAnswer.count({ where: { questionId: question.id } })).toBe(0);
   });
 
   it("a brand that left it off hands off as before, and only brands with a question are read on Telegram", async () => {

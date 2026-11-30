@@ -13,6 +13,11 @@
  * by one conditional update, so two answers in the same second are never
  * both sent to the buyer.
  *
+ * A settled question is closed in every chat that holds it: its own message
+ * says who answered, and the others read the answer under it. When a person
+ * of the team answered the buyer themselves, nothing is kept until a
+ * recipient presses "keep this answer".
+ *
  * Whatever is not an answer goes on to the voice interview, as before.
  */
 import type { OwnerQuestion, SavedAnswer } from "@/app/generated/prisma/client";
@@ -28,6 +33,7 @@ import { prisma } from "@/lib/db/client";
 import { isUniqueViolation } from "@/lib/facebook/conversations";
 import { getFacebookQueue, OWNER_ANSWER_JOB, ownerJobId } from "@/lib/facebook/queue";
 import { handleInterviewUpdate, type HandleOptions, type HandleResult } from "@/lib/knowledge/interview-run";
+import { questionHtml, TEAM_NO_TEXT } from "./ask";
 
 /** After a question is settled its buttons may still be pressed: the bot is read this long. */
 const BUTTON_WINDOW_MS = 24 * 60 * 60_000;
@@ -40,7 +46,13 @@ const LINES = {
   which: "على أي سؤال هذا الجواب؟",
   lost: "ما لقيتش الجواب. عاود ابعثو بـ Reply على السؤال.",
   already: (answer: string) => `هذا السؤال تجاوب من قبل: «${answer}»\nإذا الجواب غالط، بدّلو من لوحة التحكم.`,
-  byOther: (name: string, answer: string) => `تجاوب من عند ${name}: «${answer}»`,
+  byOther: (name: string, answer: string) => `✓ جاوب عليه ${name}:\n«${answer}»`,
+  byTeam: (answer: string) => `✓ جاوب عليه الفريق في المحادثة:\n«${answer}»`,
+  byTeamNoText: "✓ جاوب عليه الفريق في المحادثة (بعث مرفق بلا كتابة).",
+  closedBy: (name: string) => `جاوب عليه ${name}`,
+  closedByTeam: "جاوب عليه الفريق في المحادثة",
+  keepIt: "احفظ هذا الجواب",
+  keptBefore: "تحفظ من قبل.",
   sent: "✓ الجواب راهو رايح للزبون.",
   notSent: "الزبون راهو مع الفريق، فالجواب ما يتبعثلوش.",
   keptCategory: (category: string) => `تحفظ لكل منتوجات الفئة «${category}»: المرة الجاية البوت يجاوب بيه وحدو.`,
@@ -108,21 +120,71 @@ async function keep(question: OwnerQuestion, answer: string): Promise<SavedAnswe
   }
 }
 
+type Choice = { text: string; data: string };
+
+/** Where an answer was kept, and the buttons that change it. */
+function whereKept(question: OwnerQuestion, saved: SavedAnswer | null): { line: string; choices: Choice[] } {
+  const forget = { text: LINES.dontKeep, data: `oq:n:${question.id}` };
+  if (!saved) return { line: LINES.notKept, choices: [] };
+  if (saved.productId) return { line: LINES.keptProduct(question.productName ?? ""), choices: [forget] };
+  if (saved.category) {
+    return { line: LINES.keptCategory(saved.category), choices: [{ text: LINES.productOnly, data: `oq:p:${question.id}` }, forget] };
+  }
+  return { line: LINES.keptBrand, choices: [forget] };
+}
+
 /** What the person who answered reads: whether it went to the buyer, where it was kept, and the buttons to change that. */
 function confirmation(question: OwnerQuestion, saved: SavedAnswer | null, delivered: boolean) {
-  const first = delivered ? LINES.sent : LINES.notSent;
-  const forget = { text: LINES.dontKeep, data: `oq:n:${question.id}` };
-  if (!saved) return { html: escapeTelegramHtml(`${first}\n${LINES.notKept}`), choices: [] };
-  if (saved.productId) {
-    return { html: escapeTelegramHtml(`${first}\n${LINES.keptProduct(question.productName ?? "")}`), choices: [forget] };
+  const kept = whereKept(question, saved);
+  return { html: escapeTelegramHtml(`${delivered ? LINES.sent : LINES.notSent}\n${kept.line}`), choices: kept.choices };
+}
+
+// ─── A settled question ─────────────────────────────────────────────────────
+
+/**
+ * Every chat that holds a question learns it is settled: the question's own
+ * message says who closed it instead of asking for an answer, and `html`
+ * comes as a reply to it. The chat that settled it (`except`) reads its own
+ * confirmation instead. Never throws.
+ */
+async function tellSettled(
+  token: string,
+  question: OwnerQuestion,
+  note: { closedBy: string; html: string; choices?: Choice[]; except?: string }
+): Promise<void> {
+  const [messages, asker] = await Promise.all([
+    prisma.ownerQuestionMessage.findMany({
+      where: { questionId: question.id },
+      orderBy: [{ createdAt: "asc" }, { messageId: "asc" }],
+      select: { chatId: true, messageId: true },
+    }),
+    prisma.ownerQuestionWaiter.findFirst({ where: { questionId: question.id }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { buyerText: true } }),
+  ]);
+  // The first message a chat got is the question itself: a reminder came after it.
+  const asked = new Map<string, number>();
+  for (const message of messages) if (!asked.has(message.chatId)) asked.set(message.chatId, message.messageId);
+  const closed = questionHtml(question, asker?.buyerText ?? question.question, note.closedBy);
+  for (const [chatId, messageId] of asked) {
+    await telegramEditMessage(token, { chatId, messageId, html: closed }).catch((error) =>
+      console.error("[Owner questions] Question not marked closed:", describe(error))
+    );
+    if (chatId !== note.except) await say(token, { chatId, html: note.html, choices: note.choices, replyTo: messageId });
   }
-  if (saved.category) {
-    return {
-      html: escapeTelegramHtml(`${first}\n${LINES.keptCategory(saved.category)}`),
-      choices: [{ text: LINES.productOnly, data: `oq:p:${question.id}` }, forget],
-    };
-  }
-  return { html: escapeTelegramHtml(`${first}\n${LINES.keptBrand}`), choices: [forget] };
+}
+
+/**
+ * A person of the team answered the buyer themselves (./ask.ts closed the
+ * question): the recipients read what was written, with the button that
+ * keeps it when there is something to keep.
+ */
+export function tellTeamAnswered(token: string, question: OwnerQuestion): Promise<void> {
+  const text = question.answer && question.answer !== TEAM_NO_TEXT ? question.answer : null;
+  return tellSettled(token, question, {
+    closedBy: LINES.closedByTeam,
+    html: escapeTelegramHtml(text ? LINES.byTeam(text) : LINES.byTeamNoText),
+    // Nothing to keep without words, or about a product the catalog does not have.
+    choices: text && defaultScope(question) ? [{ text: LINES.keepIt, data: `oq:s:${question.id}` }] : [],
+  });
 }
 
 // ─── An answer ──────────────────────────────────────────────────────────────
@@ -169,12 +231,8 @@ async function recordAnswer(input: {
   // The buyer first, then the rest.
   if (deliver) await getFacebookQueue().add(OWNER_ANSWER_JOB, { questionId }, { jobId: ownerJobId("answer", questionId) });
   const saved = await keep(question, answer);
-  const others = await prisma.ownerQuestionMessage.findMany({
-    where: { questionId, chatId: { not: chatId } },
-    select: { chatId: true },
-    distinct: ["chatId"],
-  });
-  for (const other of others) await say(token, { chatId: other.chatId, html: escapeTelegramHtml(LINES.byOther(name, answer)) });
+  // The question is closed for everyone; the others read who answered, and what.
+  await tellSettled(token, question, { closedBy: LINES.closedBy(name), html: escapeTelegramHtml(LINES.byOther(name, answer)), except: chatId });
   await say(token, { chatId, replyTo, ...confirmation(question, saved, deliver) });
 }
 
@@ -190,8 +248,8 @@ async function pressed(workspaceId: string, token: string, chatId: string, callb
     await telegramAnswerCallback(token, callback.id, notice).catch((error) => console.error("[Owner questions] Callback not answered:", describe(error)));
     return handled();
   };
-  const edit = (text: string) =>
-    telegramEditMessage(token, { chatId, messageId: callback.messageId, html: escapeTelegramHtml(text) }).catch((error) =>
+  const edit = (text: string, choices: Choice[] = []) =>
+    telegramEditMessage(token, { chatId, messageId: callback.messageId, html: escapeTelegramHtml(text), choices }).catch((error) =>
       console.error("[Owner questions] Message not edited:", describe(error))
     );
   const question = questionId ? await prisma.ownerQuestion.findFirst({ where: { id: questionId, workspaceId } }) : null;
@@ -204,7 +262,18 @@ async function pressed(workspaceId: string, token: string, chatId: string, callb
     await recordAnswer({ workspaceId, token, chatId, questionId: question.id, text: callback.repliedText, name: callback.fromName });
     return done();
   }
-  // Where the answer is kept is the choice of the person who gave it.
+  if (action === "s") {
+    // "Keep this answer", under what a person of the team wrote to the buyer.
+    if (question.status !== "TEAM_ANSWERED" || !question.answer || question.answer === TEAM_NO_TEXT) return done();
+    // Kept once: whoever keeps it chooses where, like the person who answers.
+    const kept = await prisma.savedAnswer.findUnique({ where: { questionId: question.id } });
+    if (kept && question.answeredByChatId !== chatId) return done(LINES.keptBefore);
+    await prisma.ownerQuestion.updateMany({ where: { id: question.id, status: "TEAM_ANSWERED" }, data: { answeredByChatId: chatId } });
+    const where = whereKept(question, await keep(question, question.answer));
+    await edit(`${LINES.byTeam(question.answer)}\n${where.line}`, where.choices);
+    return done();
+  }
+  // Where the answer is kept is the choice of the person who gave it, or who kept it.
   if (question.answeredByChatId !== chatId) return done();
   if (action === "p" && question.productId) {
     await prisma.savedAnswer.updateMany({ where: { questionId: question.id, workspaceId }, data: { productId: question.productId, category: null } });

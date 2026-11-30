@@ -304,10 +304,10 @@ export async function telegramAnswerCallback(token: string, callbackId: string, 
   await callApi(token, "answerCallbackQuery", { callback_query_id: callbackId, ...(text ? { text: text.slice(0, 200) } : {}) }, options);
 }
 
-/** Replaces a message's text and takes its buttons away. */
+/** Replaces a message's text, and its buttons with `choices` (none: the buttons go away). */
 export async function telegramEditMessage(
   token: string,
-  message: { chatId: string; messageId: number; html: string },
+  message: { chatId: string; messageId: number; html: string; choices?: { text: string; data: string }[] },
   options?: TelegramOptions
 ): Promise<void> {
   await callApi(
@@ -319,7 +319,7 @@ export async function telegramEditMessage(
       text: message.html,
       parse_mode: "HTML",
       link_preview_options: { is_disabled: true },
-      reply_markup: { inline_keyboard: [] },
+      reply_markup: { inline_keyboard: (message.choices ?? []).map((choice) => [{ text: choice.text, callback_data: choice.data }]) },
     },
     options
   );
