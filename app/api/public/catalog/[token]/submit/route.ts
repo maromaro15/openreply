@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { sendCatalogAlert } from "@/lib/catalog/intake/alert";
 import { intakeError, intakeJson, openPublicLink } from "@/lib/catalog/intake/public";
 import { takeLock } from "@/lib/catalog/intake/lock";
+import { markCardsSent } from "@/lib/catalog/intake/shared";
 import { submitCatalogChecked } from "@/lib/catalog/intake/submit";
 import { readCappedBody } from "@/lib/limits/capped-body";
 
@@ -53,6 +54,13 @@ export async function POST(request: NextRequest, { params }: RouteProps) {
       ? intakeError("missing_images", { missing: outcome.missing })
       : intakeError("brand_full");
   }
+
+  // The shared list remembers which version of each card this send held (`versions`, from a phone that has the list).
+  await markCardsSent(
+    link.workspaceId,
+    outcome.response.results.flatMap((result) => (result.status === "failed" ? [] : [result.clientId])),
+    (json as { versions?: unknown }).versions
+  ).catch((error) => console.error("[catalog-link] sent marks not saved:", error instanceof Error ? error.message : error));
 
   if (outcome.changed > 0) {
     try {

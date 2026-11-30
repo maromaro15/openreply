@@ -68,11 +68,18 @@ export const ORPHAN_IMAGE_TTL_MS = 24 * 60 * 60 * 1000;
 /**
  * Pictures still attached to no product a day after their upload: the card
  * they were uploaded for was never saved, so nothing uses them and their
- * link was never sent.
+ * link was never sent. A picture a card of a catalog link's shared list uses
+ * stays: that card may wait days before it is sent.
  */
 export async function pruneOrphanImages(now = new Date()): Promise<number> {
+  // ponytail: every card's photo ids in one list; a join when brands hold tens of thousands of draft photos.
+  const kept = (await prisma.catalogCard.findMany({ select: { photoIds: true } })).flatMap((card) => card.photoIds);
   const result = await prisma.productImage.deleteMany({
-    where: { productId: null, createdAt: { lt: new Date(now.getTime() - ORPHAN_IMAGE_TTL_MS) } },
+    where: {
+      productId: null,
+      createdAt: { lt: new Date(now.getTime() - ORPHAN_IMAGE_TTL_MS) },
+      ...(kept.length ? { publicId: { notIn: kept } } : {}),
+    },
   });
   return result.count;
 }

@@ -327,8 +327,15 @@ export async function mergeDraft(workspaceId: string, draftId: string, targetId:
           copied.colours += moved.count;
         }
 
+        // A changed version of the target carries copies of the target's own pictures: only the new ones move.
+        const had = await tx.productImage.findMany({ where: { workspaceId, productId: targetId }, select: { sha256: true } });
+        if (had.length) {
+          await tx.productImage.deleteMany({
+            where: { workspaceId, productId: draftId, sha256: { in: had.map((image) => image.sha256) } },
+          });
+        }
         // Pictures move before the draft is deleted, or the cascade would take them.
-        const targetHadPictures = await tx.productImage.count({ where: { workspaceId, productId: targetId } });
+        const targetHadPictures = had.length;
         const moved = await tx.productImage.updateMany({
           where: {
             workspaceId,

@@ -252,6 +252,7 @@ describe.skipIf(!databaseUrl)("The catalog link on PostgreSQL", () => {
         workspaceId: ids.brandA,
         brandName: "Nova Deco",
         codePrefix: "ND",
+        pinHash: null,
       });
       const row = await state.db.catalogLink.findUniqueOrThrow({ where: { workspaceId: ids.brandA } });
       expect(JSON.stringify(row)).not.toContain(tokens.A);

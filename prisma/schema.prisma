@@ -1131,8 +1131,35 @@ model CatalogLink {
   codePrefix      String
   createdByUserId String?
   lastUsedAt      DateTime?
+  /// HMAC of the 6-digit code that opens the shared list. Null: the link only sends, it shows nothing.
+  pinHash         String?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
+}
+
+/// A card of the catalog link's shared list, as the form holds it: every phone that opens the link
+/// (and knows the code) reads and edits the same cards. Like the other catalog models it carries a
+/// plain workspaceId, with no relation.
+model CatalogCard {
+  id          String   @id @default(cuid())
+  workspaceId String
+  /// The form's own id of the card, also the `clientId` of a send.
+  clientId    String
+  /// The card as the form holds it. Its photos are ProductImage publicIds.
+  data        Json
+  /// Goes up by one on every save; a save names the version it was made from.
+  version     Int      @default(1)
+  /// The approved product this card edits, when the link did not make that product.
+  productId   String?
+  /// The version the last send held; null when it was never sent.
+  sentVersion Int?
+  /// publicIds of the photos the card uses: the daily cleanup of unattached photos leaves them.
+  photoIds    String[] @default([])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([workspaceId, clientId])
+  @@index([workspaceId, productId])
 }
 
 /// An alternative or close product the bot may suggest.

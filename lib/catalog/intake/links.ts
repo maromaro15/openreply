@@ -5,9 +5,9 @@
  * owner can copy the link again. Rotating writes a new token on the same row,
  * so the old address stops working at once.
  */
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { prisma } from "@/lib/db/client";
-import { getBaseUrl } from "@/lib/env";
+import { getBaseUrl, getEncryptionKeyHex } from "@/lib/env";
 import { decryptToken, encryptToken } from "@/lib/meta/oauth";
 import { CODE_PREFIX_PATTERN } from "./prefix";
 
@@ -30,6 +30,24 @@ export function isCatalogToken(value: string): boolean {
   return TOKEN_SHAPE.test(value);
 }
 
+/** The code that opens the shared list: six digits, chosen by the brand's admin. */
+export const PIN_PATTERN = /^\d{6}$/;
+
+const mac = (text: string) =>
+  createHmac("sha256", Buffer.from(getEncryptionKeyHex(), "hex")).update(text).digest("base64url");
+
+/** What is stored of the code. Keyed with the server's secret: the database alone does not give the code back. */
+export const hashCatalogPin = (linkId: string, pin: string) => mac(`catalog-pin:${linkId}:${pin}`);
+
+/** What a phone keeps after it gave the right code, and sends with every request. A new code makes it worthless. */
+export const catalogPass = (linkId: string, pinHash: string) => mac(`catalog-pass:${linkId}:${pinHash}`);
+
+export function sameSecret(a: string, b: string): boolean {
+  const left = Buffer.from(a);
+  const right = Buffer.from(b);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
 /** `<origin>/catalog/<token>`, the origin built like the invitation links. */
 export function buildCatalogUrl(token: string, baseUrl: string = getBaseUrl()): string {
   return `${baseUrl.replace(/\/$/, "")}/catalog/${token}`;
@@ -42,16 +60,22 @@ export function buildCatalogUrl(token: string, baseUrl: string = getBaseUrl()): 
  */
 export async function resolveCatalogLink(
   token: string
-): Promise<{ linkId: string; workspaceId: string; brandName: string; codePrefix: string } | null> {
+): Promise<{ linkId: string; workspaceId: string; brandName: string; codePrefix: string; pinHash: string | null } | null> {
   if (typeof token !== "string" || token.length === 0 || token.length > MAX_TOKEN_LENGTH) return null;
   const link = await prisma.catalogLink.findUnique({
     where: { tokenHash: hashCatalogToken(token) },
-    select: { id: true, workspaceId: true, enabled: true, codePrefix: true },
+    select: { id: true, workspaceId: true, enabled: true, codePrefix: true, pinHash: true },
   });
   if (!link || !link.enabled) return null;
   const workspace = await prisma.workspace.findUnique({ where: { id: link.workspaceId }, select: { name: true } });
   if (!workspace) return null;
-  return { linkId: link.id, workspaceId: link.workspaceId, brandName: workspace.name, codePrefix: link.codePrefix };
+  return {
+    linkId: link.id,
+    workspaceId: link.workspaceId,
+    brandName: workspace.name,
+    codePrefix: link.codePrefix,
+    pinHash: link.pinHash,
+  };
 }
 
 /** The initials of the brand name's Latin words, upper case ("Nova Deco" gives "ND"); "P" when there are none. */
@@ -68,6 +92,8 @@ export type CatalogLinkView = {
   enabled: boolean;
   url: string;
   codePrefix: string;
+  /** Whether the shared list is on. The code itself is never given back. */
+  hasPin: boolean;
   createdAt: string;
   lastUsedAt: string | null;
 };
@@ -76,6 +102,7 @@ type LinkRow = {
   tokenEncrypted: string;
   enabled: boolean;
   codePrefix: string;
+  pinHash: string | null;
   createdAt: Date;
   lastUsedAt: Date | null;
 };
@@ -85,6 +112,7 @@ function toView(row: LinkRow): CatalogLinkView {
     enabled: row.enabled,
     url: buildCatalogUrl(decryptToken(row.tokenEncrypted)),
     codePrefix: row.codePrefix,
+    hasPin: row.pinHash !== null,
     createdAt: row.createdAt.toISOString(),
     lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
   };
@@ -144,6 +172,22 @@ export async function setCatalogLinkPrefix(workspaceId: string, codePrefix: stri
   if (!CODE_PREFIX_PATTERN.test(codePrefix)) return null;
   const updated = await prisma.catalogLink.updateMany({ where: { workspaceId }, data: { codePrefix } });
   return updated.count === 1 ? getCatalogLinkView(workspaceId) : null;
+}
+
+/**
+ * Sets the code that opens the shared list (six digits), or takes it away
+ * (`null`): without a code the link only sends and shows nothing. A new code
+ * makes every phone ask for it again.
+ */
+export async function setCatalogLinkPin(workspaceId: string, pin: string | null): Promise<CatalogLinkView | null> {
+  if (pin !== null && !PIN_PATTERN.test(pin)) return null;
+  const link = await prisma.catalogLink.findUnique({ where: { workspaceId }, select: { id: true } });
+  if (!link) return null;
+  await prisma.catalogLink.updateMany({
+    where: { id: link.id, workspaceId },
+    data: { pinHash: pin === null ? null : hashCatalogPin(link.id, pin) },
+  });
+  return getCatalogLinkView(workspaceId);
 }
 
 /** CATALOG_LINK drafts waiting for the brand's review. */

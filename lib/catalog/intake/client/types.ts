@@ -61,6 +61,39 @@ export type PhoneProduct = {
   sent?: SentMark;
   /** The last send refused this product: it stays "to send" until a send succeeds. */
   failed?: boolean;
+  /** Where the card stands on the server's shared list; absent on a card the server never saw. */
+  sync?: SyncMark;
+};
+
+/** Which part of the shared list a card is in. */
+export type CardGroup = "draft" | "waiting" | "approved";
+
+/** A card as it travels between a phone and the server: nothing that only one phone knows. Its photos are the server's ids. */
+export type CardData = Omit<PhoneProduct, "ac" | "sent" | "failed" | "sync">;
+
+/** One card of the shared list, as the server gives it. */
+export type SharedCard = {
+  clientId: string;
+  /** 0: read from the product itself, nobody saved a card for it yet. */
+  version: number;
+  /** The version the last send held; null when it was never sent. */
+  sentVersion: number | null;
+  group: CardGroup;
+  data: CardData;
+  /** What the product says today that the form cannot put back in its fields. */
+  current?: string;
+};
+
+export type SyncMark = {
+  /** The server version this phone's card is built on. */
+  v: number;
+  sentV: number | null;
+  group: CardGroup;
+  current?: string;
+  /** The card as the server had it at `v`, kept only while this phone's card differs: what a merge compares with. */
+  base?: CardData;
+  /** Fields someone else changed too: their value is in the card, this phone's is kept here until the person chooses. */
+  mine?: Partial<CardData>;
 };
 
 export type PhoneState = {

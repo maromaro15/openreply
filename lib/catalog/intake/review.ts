@@ -8,6 +8,7 @@ import { cleanAttributeValues, listAttributes, type AttributeValue } from "@/lib
 import { approveDraft, readDraftNote, type DraftError } from "@/lib/catalog/drafts";
 import { publicImagePath } from "@/lib/catalog/images";
 import { prisma } from "@/lib/db/client";
+import { productsOfCards } from "./shared";
 import { MAX_PENDING_DRAFTS } from "./submit";
 
 export type ReviewDraft = {
@@ -75,6 +76,20 @@ export async function listReviewDrafts(workspaceId: string): Promise<ReviewDraft
   for (const row of approvedRows) {
     if (row.sourceRef && !approvedByRef.has(row.sourceRef)) {
       approvedByRef.set(row.sourceRef, { id: row.id, name: row.name, code: row.code });
+    }
+  }
+
+  // A change to a product the link did not make: the card of the shared list says which product.
+  const orphans = refs.filter((ref) => !approvedByRef.has(ref));
+  const edited = await productsOfCards(workspaceId, orphans.map((ref) => ref.slice(ref.lastIndexOf(":") + 1)));
+  if (edited.size) {
+    const products = await prisma.product.findMany({
+      where: { workspaceId, status: { not: "DRAFT" }, id: { in: [...edited.values()] } },
+      select: { id: true, name: true, code: true },
+    });
+    for (const ref of orphans) {
+      const product = products.find((row) => row.id === edited.get(ref.slice(ref.lastIndexOf(":") + 1)));
+      if (product) approvedByRef.set(ref, product);
     }
   }
 

@@ -11,6 +11,7 @@ import {
   getCatalogLinkView,
   rotateCatalogLink,
   setCatalogLinkEnabled,
+  setCatalogLinkPin,
   setCatalogLinkPrefix,
   type CatalogLinkView,
 } from "@/lib/catalog/intake/links";
@@ -30,6 +31,8 @@ const bodySchema = z.discriminatedUnion("action", [
     action: z.literal("prefix"),
     codePrefix: z.string().trim().toUpperCase().regex(CODE_PREFIX_PATTERN, "Use 1 to 6 letters or digits."),
   }),
+  // The code that opens the shared list; null takes it away (the link only sends again).
+  z.object({ action: z.literal("pin"), pin: z.string().regex(/^\d{6}$/, "Use six digits.").nullable() }),
 ]);
 
 /**
@@ -74,7 +77,7 @@ async function read(_request: NextRequest, { params }: RouteProps) {
   return answer(id, await getCatalogLinkView(id));
 }
 
-/** `{ action: "create" | "rotate" | "enable" | "disable" }` or `{ action: "prefix", codePrefix }`. */
+/** `{ action: "create" | "rotate" | "enable" | "disable" }`, `{ action: "prefix", codePrefix }` or `{ action: "pin", pin }`. */
 export async function POST(request: NextRequest, props: RouteProps) {
   return noStore(await write(request, props));
 }
@@ -85,7 +88,9 @@ async function write(request: NextRequest, { params }: RouteProps) {
   const who = await adminOf(id);
   if (who instanceof Response) return who;
   const parsed = bodySchema.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) return jsonError(400, "Send { action: create | rotate | enable | disable } or { action: prefix, codePrefix }.");
+  if (!parsed.success) {
+    return jsonError(400, "Send { action: create | rotate | enable | disable }, { action: prefix, codePrefix } or { action: pin, pin }.");
+  }
 
   const body = parsed.data;
   if (body.action === "create") {
@@ -98,7 +103,9 @@ async function write(request: NextRequest, { params }: RouteProps) {
       ? await rotateCatalogLink(id)
       : body.action === "prefix"
         ? await setCatalogLinkPrefix(id, body.codePrefix)
-        : await setCatalogLinkEnabled(id, body.action === "enable");
+        : body.action === "pin"
+          ? await setCatalogLinkPin(id, body.pin)
+          : await setCatalogLinkEnabled(id, body.action === "enable");
   if (!link) return jsonError(404, "This brand has no catalog link yet.");
   return answer(id, link);
 }

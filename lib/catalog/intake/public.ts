@@ -5,8 +5,8 @@
  */
 import { NextResponse } from "next/server";
 import { getRequestIp } from "@/lib/tracking/server";
-import { resolveCatalogLink } from "./links";
-import { takeIntakeQuota, takeUnknownTokenQuota, type IntakeLimit } from "./limits";
+import { catalogPass, resolveCatalogLink, sameSecret } from "./links";
+import { takeIntakeQuota, takeUnknownTokenQuota, type IntakeLimit, type IntakeRoute } from "./limits";
 import type { IntakeErrorCode } from "./schema";
 
 const STATUS = {
@@ -17,6 +17,11 @@ const STATUS = {
   unreadable_image: 422,
   missing_images: 409,
   brand_full: 409,
+  pin_required: 401,
+  wrong_pin: 403,
+  pin_blocked: 429,
+  conflict: 409,
+  sent: 409,
   rate_limited: 429,
   busy: 503,
 } as const satisfies Record<IntakeErrorCode, number>;
@@ -46,7 +51,7 @@ export type PublicLink = NonNullable<Awaited<ReturnType<typeof resolveCatalogLin
 export async function openPublicLink(
   request: Request,
   token: string,
-  route: "images" | "submit"
+  route: IntakeRoute
 ): Promise<PublicLink | Response> {
   const ip = getRequestIp(request);
   const link = await resolveCatalogLink(token);
@@ -56,4 +61,25 @@ export async function openPublicLink(
   }
   const limit = await takeIntakeQuota(route, link.linkId, ip);
   return limit.ok ? link : refusal(limit);
+}
+
+/** The header a phone sends what it got for the right code in. */
+export const PASS_HEADER = "x-catalog-pass";
+
+/**
+ * The link of a request for the shared list. A link without a code has no
+ * shared list (the same 404 as a link that is off), and a request without the
+ * pass of the code in force gets nothing but "the code first".
+ */
+export async function openSharedList(
+  request: Request,
+  token: string,
+  route: "list" | "cards"
+): Promise<(PublicLink & { pinHash: string }) | Response> {
+  const link = await openPublicLink(request, token, route);
+  if (link instanceof Response) return link;
+  const { pinHash } = link;
+  if (!pinHash) return intakeError("link_off");
+  const pass = request.headers.get(PASS_HEADER) ?? "";
+  return sameSecret(pass, catalogPass(link.linkId, pinHash)) ? { ...link, pinHash } : intakeError("pin_required");
 }

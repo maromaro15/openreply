@@ -27,6 +27,7 @@ import { MAX_IMAGES_PER_WORKSPACE, newPublicId } from "@/lib/catalog/images";
 import { createProduct, productInputSchema, updateProduct, type ProductInput } from "@/lib/catalog/products";
 import { prisma } from "@/lib/db/client";
 import { mapIntakeProduct, type MappedProduct } from "./map";
+import { productsOfCards } from "./shared";
 import {
   INTAKE_LIMITS,
   intakeProductSchema,
@@ -257,18 +258,22 @@ async function copyImageRow(workspaceId: string, id: string): Promise<string> {
 }
 
 /**
- * Of these products, the ones this link made (any status). Their photos are
- * the link's own uploads, which another product of the link may be given a
- * copy of; a photo on anything else is not the link's to use.
+ * Of these products, the ones this link made (any status) and the ones a card
+ * of the shared list edits. Their photos are the link's to use: another
+ * product of the link may be given a copy of them. A photo on anything else
+ * is not.
  */
 async function linkOwned(workspaceId: string, linkId: string, productIds: (string | null)[]): Promise<Set<string>> {
   const ids = [...new Set(productIds.filter((id): id is string => id !== null))];
   if (ids.length === 0) return new Set();
-  const rows = await prisma.product.findMany({
-    where: { workspaceId, id: { in: ids }, sourceRef: { startsWith: `catalog:${linkId}:` } },
-    select: { id: true },
-  });
-  return new Set(rows.map((row) => row.id));
+  const [rows, cards] = await Promise.all([
+    prisma.product.findMany({
+      where: { workspaceId, id: { in: ids }, sourceRef: { startsWith: `catalog:${linkId}:` } },
+      select: { id: true },
+    }),
+    prisma.catalogCard.findMany({ where: { workspaceId, productId: { in: ids } }, select: { productId: true } }),
+  ]);
+  return new Set([...rows.map((row) => row.id), ...cards.map((card) => card.productId as string)]);
 }
 
 /**
@@ -326,8 +331,10 @@ async function processProduct(
 ): Promise<{ status: IntakeResultStatus; code: string | null }> {
   const { workspaceId, linkId, codePrefix } = env.link;
   const ref = sourceRefOf(linkId, product.clientId);
+  // A card opened from a product the link did not make: that product is the approved one this send is a change to.
+  const edited = (await productsOfCards(workspaceId, [product.clientId])).get(product.clientId);
   const siblings = await prisma.product.findMany({
-    where: { workspaceId, sourceRef: ref },
+    where: { workspaceId, OR: [{ sourceRef: ref }, ...(edited ? [{ id: edited, status: { not: "DRAFT" as const } }] : [])] },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     select: { id: true, status: true, code: true, sourceNote: true },
   });

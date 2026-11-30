@@ -5,7 +5,7 @@ import { getRedisConnection } from "@/lib/queue/client";
 const REDIS_TIMEOUT_MS = 1500;
 const RELEASE_IF_OURS = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
 
-async function bounded<T>(work: Promise<T>): Promise<T> {
+export async function bounded<T>(work: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([

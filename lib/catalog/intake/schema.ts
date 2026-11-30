@@ -214,6 +214,16 @@ export type IntakeErrorCode =
   | "missing_images"
   /** 409: too many products or photos are waiting for review for this brand. */
   | "brand_full"
+  /** 401: the shared list wants the code first (none given yet, or the brand changed it). */
+  | "pin_required"
+  /** 403: not the code. `left` says how many tries remain. */
+  | "wrong_pin"
+  /** 429, with Retry-After: too many wrong codes. */
+  | "pin_blocked"
+  /** 409: someone saved the card since. `version` and `data` are the card as it is now. */
+  | "conflict"
+  /** 409: the card was sent, so it is not the link's to delete. */
+  | "sent"
   /** 429, with Retry-After. */
   | "rate_limited"
   /** 503: try again shortly. */
