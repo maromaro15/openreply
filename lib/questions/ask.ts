@@ -31,6 +31,12 @@ export const REMINDER_DELAY_MS = 30 * 60_000;
 export const HANDOFF_DELAY_MS = 30 * 60_000;
 /** The open questions the model is shown, to tell a repeated question from a new one. */
 const MAX_OPEN_SHOWN = 20;
+/**
+ * A buyer who still waits for the owner's answer: from the start (PENDING), or again after a
+ * recipient said the team's message was not the answer (REOPENED: sent even to a conversation a
+ * person holds, and never closed again by what the team writes).
+ */
+export const WAITING = ["PENDING", "REOPENED"];
 /** Who answered, when a person of the team wrote to the buyer themselves. */
 export const TEAM_NAME = "الفريق";
 /** Kept as the answer when what the team sent had no words (a photo, a voice note): nothing to keep. */
@@ -284,7 +290,7 @@ export async function closeForTeamReply(conversationId: string, text: string | n
     for (const waiter of waiting) {
       await prisma.ownerQuestionWaiter.updateMany({ where: { id: waiter.id, delivery: "PENDING" }, data: { delivery: "TEAM" } });
       // Another buyer still waits for the owner's answer: the question stays open for them.
-      if ((await prisma.ownerQuestionWaiter.count({ where: { questionId: waiter.questionId, delivery: "PENDING" } })) > 0) continue;
+      if ((await prisma.ownerQuestionWaiter.count({ where: { questionId: waiter.questionId, delivery: { in: WAITING } } })) > 0) continue;
       // Only a question still open: an owner's answer in the same second wins, and is told the usual way.
       const closed = await prisma.ownerQuestion.updateMany({
         where: { id: waiter.questionId, status: "OPEN" },
@@ -297,4 +303,28 @@ export async function closeForTeamReply(conversationId: string, text: string | n
   } catch (error) {
     console.error("[Owner questions] A team reply did not close its question:", error instanceof Error ? error.message : error);
   }
+}
+
+/**
+ * A recipient says what the team wrote was not the answer (a "سلام" closed
+ * the question): it is open again. The buyers the team's message took off
+ * the wait are back on it, whatever was kept from that message is dropped,
+ * and the reminder runs anew, so the question cannot be lost in silence.
+ * False when the question was not one a team reply closed.
+ */
+export async function reopenQuestion(question: Pick<OwnerQuestion, "id" | "workspaceId">, now = new Date()): Promise<boolean> {
+  const opened = await prisma.ownerQuestion.updateMany({
+    where: { id: question.id, workspaceId: question.workspaceId, status: "TEAM_ANSWERED" },
+    data: { status: "OPEN", answer: null, answeredByChatId: null, answeredByName: null, answeredAt: null, remindedAt: null },
+  });
+  if (opened.count !== 1) return false;
+  await prisma.ownerQuestionWaiter.updateMany({ where: { questionId: question.id, delivery: "TEAM" }, data: { delivery: "REOPENED" } });
+  await prisma.savedAnswer.deleteMany({ where: { questionId: question.id, workspaceId: question.workspaceId } });
+  const round = String(now.getTime());
+  await getFacebookQueue().add(
+    OWNER_REMIND_JOB,
+    { questionId: question.id, round },
+    { jobId: ownerJobId("remind", question.id, round), delay: REMINDER_DELAY_MS }
+  );
+  return true;
 }

@@ -33,7 +33,7 @@ import { prisma } from "@/lib/db/client";
 import { isUniqueViolation } from "@/lib/facebook/conversations";
 import { getFacebookQueue, OWNER_ANSWER_JOB, ownerJobId } from "@/lib/facebook/queue";
 import { handleInterviewUpdate, type HandleOptions, type HandleResult } from "@/lib/knowledge/interview-run";
-import { questionHtml, TEAM_NO_TEXT } from "./ask";
+import { questionHtml, reopenQuestion, TEAM_NO_TEXT } from "./ask";
 
 /** After a question is settled its buttons may still be pressed: the bot is read this long. */
 const BUTTON_WINDOW_MS = 24 * 60 * 60_000;
@@ -53,6 +53,9 @@ const LINES = {
   closedByTeam: "جاوب عليه الفريق في المحادثة",
   keepIt: "احفظ هذا الجواب",
   keptBefore: "تحفظ من قبل.",
+  reopenIt: "مازال ما تجاوبش، رجّع السؤال",
+  reopened: "↩️ السؤال رجع مفتوح: واش كتب الفريق ماهوش الجواب. جاوب بـ Reply على رسالة السؤال.",
+  reopenedBy: (name: string) => `↩️ ${name} رجّع السؤال: مازال ما تجاوبش. جاوب بـ Reply على رسالة السؤال.`,
   sent: "✓ الجواب راهو رايح للزبون.",
   notSent: "الزبون راهو مع الفريق، فالجواب ما يتبعثلوش.",
   keptCategory: (category: string) => `تحفظ لكل منتوجات الفئة «${category}»: المرة الجاية البوت يجاوب بيه وحدو.`,
@@ -142,15 +145,16 @@ function confirmation(question: OwnerQuestion, saved: SavedAnswer | null, delive
 // ─── A settled question ─────────────────────────────────────────────────────
 
 /**
- * Every chat that holds a question learns it is settled: the question's own
- * message says who closed it instead of asking for an answer, and `html`
- * comes as a reply to it. The chat that settled it (`except`) reads its own
+ * Every chat that holds a question learns what became of it: the question's
+ * own message says who closed it instead of asking for an answer (or asks
+ * again, when `closedBy` is not given: it was sent back), and `html` comes
+ * as a reply to it. The chat that did it (`except`) reads its own
  * confirmation instead. Never throws.
  */
-async function tellSettled(
+async function tellChats(
   token: string,
   question: OwnerQuestion,
-  note: { closedBy: string; html: string; choices?: Choice[]; except?: string }
+  note: { closedBy?: string; html: string; choices?: Choice[]; except?: string }
 ): Promise<void> {
   const [messages, asker] = await Promise.all([
     prisma.ownerQuestionMessage.findMany({
@@ -163,10 +167,10 @@ async function tellSettled(
   // The first message a chat got is the question itself: a reminder came after it.
   const asked = new Map<string, number>();
   for (const message of messages) if (!asked.has(message.chatId)) asked.set(message.chatId, message.messageId);
-  const closed = questionHtml(question, asker?.buyerText ?? question.question, note.closedBy);
+  const asking = questionHtml(question, asker?.buyerText ?? question.question, note.closedBy);
   for (const [chatId, messageId] of asked) {
-    await telegramEditMessage(token, { chatId, messageId, html: closed }).catch((error) =>
-      console.error("[Owner questions] Question not marked closed:", describe(error))
+    await telegramEditMessage(token, { chatId, messageId, html: asking }).catch((error) =>
+      console.error("[Owner questions] Question's message not updated:", describe(error))
     );
     if (chatId !== note.except) await say(token, { chatId, html: note.html, choices: note.choices, replyTo: messageId });
   }
@@ -175,15 +179,19 @@ async function tellSettled(
 /**
  * A person of the team answered the buyer themselves (./ask.ts closed the
  * question): the recipients read what was written, with the button that
- * keeps it when there is something to keep.
+ * keeps it when there is something to keep, and the one that sends the
+ * question back when what was written is not the answer.
  */
 export function tellTeamAnswered(token: string, question: OwnerQuestion): Promise<void> {
   const text = question.answer && question.answer !== TEAM_NO_TEXT ? question.answer : null;
-  return tellSettled(token, question, {
+  return tellChats(token, question, {
     closedBy: LINES.closedByTeam,
     html: escapeTelegramHtml(text ? LINES.byTeam(text) : LINES.byTeamNoText),
-    // Nothing to keep without words, or about a product the catalog does not have.
-    choices: text && defaultScope(question) ? [{ text: LINES.keepIt, data: `oq:s:${question.id}` }] : [],
+    choices: [
+      // Nothing to keep without words, or about a product the catalog does not have.
+      ...(text && defaultScope(question) ? [{ text: LINES.keepIt, data: `oq:s:${question.id}` }] : []),
+      { text: LINES.reopenIt, data: `oq:r:${question.id}` },
+    ],
   });
 }
 
@@ -232,7 +240,7 @@ async function recordAnswer(input: {
   if (deliver) await getFacebookQueue().add(OWNER_ANSWER_JOB, { questionId }, { jobId: ownerJobId("answer", questionId) });
   const saved = await keep(question, answer);
   // The question is closed for everyone; the others read who answered, and what.
-  await tellSettled(token, question, { closedBy: LINES.closedBy(name), html: escapeTelegramHtml(LINES.byOther(name, answer)), except: chatId });
+  await tellChats(token, question, { closedBy: LINES.closedBy(name), html: escapeTelegramHtml(LINES.byOther(name, answer)), except: chatId });
   await say(token, { chatId, replyTo, ...confirmation(question, saved, deliver) });
 }
 
@@ -271,6 +279,13 @@ async function pressed(workspaceId: string, token: string, chatId: string, callb
     await prisma.ownerQuestion.updateMany({ where: { id: question.id, status: "TEAM_ANSWERED" }, data: { answeredByChatId: chatId } });
     const where = whereKept(question, await keep(question, question.answer));
     await edit(`${LINES.byTeam(question.answer)}\n${where.line}`, where.choices);
+    return done();
+  }
+  if (action === "r") {
+    // "Not answered yet", under what a person of the team wrote: the question is the owner's again.
+    if (!(await reopenQuestion(question))) return done();
+    await edit(LINES.reopened);
+    await tellChats(token, question, { html: escapeTelegramHtml(LINES.reopenedBy(callback.fromName?.trim() || "المسؤول")), except: chatId });
     return done();
   }
   // Where the answer is kept is the choice of the person who gave it, or who kept it.

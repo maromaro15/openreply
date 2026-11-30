@@ -146,6 +146,11 @@ export const OWNER_TEAM_JOB = "owner-team";
 /** An OwnerQuestion row. */
 export interface OwnerQuestionJob {
   questionId: string;
+  /**
+   * Set once a recipient sent the question back (lib/questions/ask.ts): the reminder and the handoff
+   * run again under new job IDs, the finished ones of the first round being kept by the queue.
+   */
+  round?: string;
 }
 
 export type FacebookJob =

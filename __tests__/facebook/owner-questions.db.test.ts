@@ -708,7 +708,13 @@ describe.skipIf(!databaseUrl)("Questions to the brand owner on PostgreSQL", () =
 
     // Every recipient reads it under the question, with the button that keeps it.
     await expect(processOwnerTeamJob(ownerJob(question.id))).resolves.toBe("told");
-    const note = { html: `✓ جاوب عليه الفريق في المحادثة:\n«${OVER_TILES_ANSWER}»`, choices: [{ text: "احفظ هذا الجواب", data: `oq:s:${question.id}` }] };
+    const note = {
+      html: `✓ جاوب عليه الفريق في المحادثة:\n«${OVER_TILES_ANSWER}»`,
+      choices: [
+        { text: "احفظ هذا الجواب", data: `oq:s:${question.id}` },
+        { text: "مازال ما تجاوبش، رجّع السؤال", data: `oq:r:${question.id}` },
+      ],
+    };
     expect(telegram.telegramSendMessage.mock.calls.map(([, sent]) => sent)).toEqual([
       { chatId: "111", replyTo: in111, ...note },
       { chatId: "222", replyTo: in222, ...note },
@@ -793,9 +799,71 @@ describe.skipIf(!databaseUrl)("Questions to the brand owner on PostgreSQL", () =
       ["111", expect.stringContaining("بعث مرفق بلا كتابة")],
       ["222", expect.stringContaining("بعث مرفق بلا كتابة")],
     ]);
-    expect(telegram.telegramSendMessage.mock.calls.every(([, sent]) => !sent.choices?.length)).toBe(true);
+    // Nothing to keep, but the question can still be sent back.
+    expect(telegram.telegramSendMessage.mock.calls.map(([, sent]) => sent.choices)).toEqual(
+      Array(2).fill([{ text: "مازال ما تجاوبش، رجّع السؤال", data: `oq:r:${question.id}` }])
+    );
     await answer(tgButton("111", `oq:s:${question.id}`));
     expect(await state.db.savedAnswer.count({ where: { questionId: question.id } })).toBe(0);
+  });
+
+  it("\"not answered yet\" sends the question back: it is open again, reminded again, and the owner's answer reaches the buyers a person holds", async () => {
+    const GLUE = "واش الباركي يحتاج غراء؟";
+    const question = await questionOf(GLUE);
+    const [in111, in222] = [await askedIn(question.id, "111"), await askedIn(question.id, "222")];
+    const deliveries = async () => (await questionOf(GLUE)).waiters.map((waiter) => waiter.delivery);
+
+    await answer(tgButton("111", `oq:r:${question.id}`));
+    expect(await questionOf(GLUE)).toMatchObject({ status: "OPEN", answer: null, answeredByName: null, remindedAt: null });
+    expect(await deliveries()).toEqual(["REOPENED", "REOPENED"]);
+    // The reminder runs anew, under an ID of its own: the first round's finished jobs are kept by the queue.
+    const [, reminder, options] = queue.add.mock.calls.find(([name]) => name === OWNER_REMIND_JOB)!;
+    expect(reminder).toEqual({ questionId: question.id, round: expect.stringMatching(/^\d+$/) });
+    expect(options).toEqual({ jobId: ownerJobId("remind", question.id, reminder.round), delay: REMINDER_DELAY_MS });
+    // The one who pressed reads it under the team's words; the question asks for an answer again in both chats; the other is told.
+    const edits = telegram.telegramEditMessage.mock.calls.map(([, edit]) => [edit.chatId, edit.messageId, edit.html]);
+    expect(edits).toEqual([
+      ["111", 77, expect.stringContaining("السؤال رجع مفتوح")],
+      ["111", in111, expect.stringContaining("جاوب بـ Reply على هذي الرسالة")],
+      ["222", in222, expect.stringContaining("جاوب بـ Reply على هذي الرسالة")],
+    ]);
+    expect(edits[2][2]).not.toContain("تسكّر");
+    expect(telegram.telegramSendMessage.mock.calls.map(([, sent]) => sent)).toEqual([
+      { chatId: "222", replyTo: in222, html: expect.stringContaining("Amine رجّع السؤال"), choices: undefined },
+    ]);
+    // Pressed again, or by the other recipient: nothing more.
+    vi.clearAllMocks();
+    await answer(tgButton("222", `oq:r:${question.id}`));
+    expect(queue.add).not.toHaveBeenCalled();
+    expect(telegram.telegramSendMessage).not.toHaveBeenCalled();
+
+    // What the team writes next does not close it a second time.
+    await processMessageJob(message({ psid: "p_21", kind: "echo", text: "مرحبا بيك", appId: "424242" }));
+    expect(await questionOf(GLUE)).toMatchObject({ status: "OPEN", answer: null });
+    expect(await deliveries()).toEqual(["REOPENED", "REOPENED"]);
+    // The first round's handoff, still queued, does not cut the new wait short.
+    await expect(processOwnerHandoffJob(ownerJob(question.id))).resolves.toBe("skipped");
+    expect(await questionOf(GLUE)).toMatchObject({ status: "OPEN" });
+
+    // The new round's reminder, then its own handoff job.
+    vi.clearAllMocks();
+    const again = { ...ownerJob(question.id), data: reminder } as Job<OwnerQuestionJob>;
+    await expect(processOwnerRemindJob(again, DAY)).resolves.toBe("reminded");
+    expect(queue.add.mock.calls).toEqual([
+      [OWNER_HANDOFF_JOB, reminder, { jobId: ownerJobId("handoff", question.id, reminder.round), delay: HANDOFF_DELAY_MS }],
+    ]);
+
+    // The owner answers: both buyers get it, though a person holds their conversations.
+    vi.clearAllMocks();
+    await answer(tgMessage("222", "لا، يتركّب بلا غراء", { replyToMessageId: in222, fromName: "Lina" }));
+    expect(await questionOf(GLUE)).toMatchObject({ status: "ANSWERED", answer: "لا، يتركّب بلا غراء", answeredByChatId: "222" });
+    expect(await conversationOf("p_21")).toMatchObject({ mode: "HUMAN" });
+    await expect(processOwnerAnswerJob(ownerJob(question.id))).resolves.toBe("sent 2 of 2");
+    expect(await deliveries()).toEqual(["SENT", "SENT"]);
+    expect((await botTexts("p_21")).at(-1)).toBe(answerText("الباركي يحتاج غراء؟", "لا، يتركّب بلا غراء"));
+    // An answered question is not sent back.
+    await answer(tgButton("111", `oq:r:${question.id}`));
+    expect(await questionOf(GLUE)).toMatchObject({ status: "ANSWERED" });
   });
 
   it("a brand that left it off hands off as before, and only brands with a question are read on Telegram", async () => {

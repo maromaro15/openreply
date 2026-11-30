@@ -18,7 +18,7 @@ import { prisma } from "@/lib/db/client";
 import { handOffLater, sendBotNotice } from "@/lib/facebook/bot-reply";
 import { getFacebookQueue, OWNER_HANDOFF_JOB, OWNER_REMIND_JOB, ownerJobId, type OwnerQuestionJob } from "@/lib/facebook/queue";
 import { isBotWindowOpen } from "@/lib/facebook/window";
-import { HANDOFF_DELAY_MS } from "./ask";
+import { HANDOFF_DELAY_MS, WAITING } from "./ask";
 import { tellTeamAnswered } from "./telegram";
 
 /** The buyer's question, then the owner's words as written: no model, so nothing can be added. */
@@ -41,16 +41,17 @@ type Delivery = "sent" | "skipped" | "unconfirmed" | "failed" | "retry";
 
 /** The answer to one waiting buyer, when the conversation is still the bot's and the Page may write to them. */
 async function deliver(question: OwnerQuestion, waiter: OwnerQuestionWaiter, codes: string[]): Promise<Delivery> {
-  const settle = (delivery: string, from = "PENDING") =>
+  const settle = (delivery: string, from = waiter.delivery) =>
     prisma.ownerQuestionWaiter.updateMany({ where: { id: waiter.id, delivery: from }, data: { delivery } });
+  // A recipient sent the question back after the team's message did not answer it: they asked for this send.
+  const reopened = waiter.delivery === "REOPENED";
   const conversation = await prisma.facebookConversation.findUnique({ where: { id: waiter.conversationId }, include: { page: true } });
   const page = conversation?.page;
   if (
     !conversation ||
     !page ||
     // A person talks with the buyer now: the answer is kept, not sent.
-    conversation.mode !== "BOT" ||
-    conversation.needsHuman ||
+    (!reopened && (conversation.mode !== "BOT" || conversation.needsHuman)) ||
     page.status !== "ACTIVE" ||
     !page.accessToken ||
     !page.botEnabled ||
@@ -64,7 +65,7 @@ async function deliver(question: OwnerQuestion, waiter: OwnerQuestionWaiter, cod
   if ((await settle("SENDING")).count !== 1) return "skipped";
   const result = await sendBotNotice(conversation, answerText(waiter.buyerText, question.answer ?? ""), codes);
   if (result === "retry") {
-    await settle("PENDING", "SENDING");
+    await settle(waiter.delivery, "SENDING");
     return "retry";
   }
   await settle(result === "sent" ? "SENT" : result === "unconfirmed" ? "UNCONFIRMED" : "FAILED", "SENDING");
@@ -74,7 +75,7 @@ async function deliver(question: OwnerQuestion, waiter: OwnerQuestionWaiter, cod
 export async function processOwnerAnswerJob(job: Job<OwnerQuestionJob>): Promise<string> {
   const question = await prisma.ownerQuestion.findUnique({
     where: { id: job.data.questionId },
-    include: { waiters: { where: { delivery: "PENDING" }, orderBy: { createdAt: "asc" } } },
+    include: { waiters: { where: { delivery: { in: WAITING } }, orderBy: { createdAt: "asc" } } },
   });
   // Answered after it was handed off: kept for the next buyer, sent to nobody.
   if (!question?.answer || question.status !== "ANSWERED") return "skipped";
@@ -84,7 +85,7 @@ export async function processOwnerAnswerJob(job: Job<OwnerQuestionJob>): Promise
   if (outcomes.includes("retry")) {
     // Facebook could not be reached: BullMQ tries again; after the last try the buyer is left without it.
     if (job.attemptsMade + 1 < (job.opts.attempts ?? 1)) throw new Error("Facebook could not be reached for an owner's answer.");
-    await prisma.ownerQuestionWaiter.updateMany({ where: { questionId: question.id, delivery: "PENDING" }, data: { delivery: "FAILED" } });
+    await prisma.ownerQuestionWaiter.updateMany({ where: { questionId: question.id, delivery: { in: WAITING } }, data: { delivery: "FAILED" } });
   }
   return `sent ${outcomes.filter((outcome) => outcome === "sent").length} of ${outcomes.length}`;
 }
@@ -114,11 +115,12 @@ export async function processOwnerRemindJob(job: Job<OwnerQuestionJob>, now = ne
   const wait = reminderDelayMs(now);
   if (wait > 0) {
     // At night: the question itself went out at once, the reminder waits for the morning.
-    await getFacebookQueue().add(OWNER_REMIND_JOB, job.data, { jobId: ownerJobId("remind", question.id, "morning"), delay: wait });
+    const { round } = job.data;
+    await getFacebookQueue().add(OWNER_REMIND_JOB, job.data, { jobId: ownerJobId("remind", question.id, round ? `morning_${round}` : "morning"), delay: wait });
     return "postponed";
   }
   // Queued before the reminder is marked: whatever happens next, a buyer never waits without this handoff coming.
-  await getFacebookQueue().add(OWNER_HANDOFF_JOB, job.data, { jobId: ownerJobId("handoff", question.id), delay: HANDOFF_DELAY_MS });
+  await getFacebookQueue().add(OWNER_HANDOFF_JOB, job.data, { jobId: ownerJobId("handoff", question.id, job.data.round), delay: HANDOFF_DELAY_MS });
   const first = await prisma.ownerQuestion.updateMany({ where: { id: question.id, status: "OPEN", remindedAt: null }, data: { remindedAt: now } });
   if (first.count !== 1) return "skipped";
 
@@ -153,14 +155,16 @@ export function unansweredReason(question: string): string {
  */
 export async function processOwnerHandoffJob(job: Job<OwnerQuestionJob>): Promise<string> {
   const { questionId } = job.data;
-  await prisma.ownerQuestion.updateMany({ where: { id: questionId, status: "OPEN" }, data: { status: "HANDED_OFF" } });
-  const question = await prisma.ownerQuestion.findUnique({ where: { id: questionId }, include: { waiters: { where: { delivery: "PENDING" } } } });
+  // Only after this round's reminder: a question sent back to the owner starts its wait again, and
+  // the handoff of the round before it must not cut that short.
+  await prisma.ownerQuestion.updateMany({ where: { id: questionId, status: "OPEN", remindedAt: { not: null } }, data: { status: "HANDED_OFF" } });
+  const question = await prisma.ownerQuestion.findUnique({ where: { id: questionId }, include: { waiters: { where: { delivery: { in: WAITING } } } } });
   // The answer came first.
   if (!question || question.status !== "HANDED_OFF") return "skipped";
   let handed = 0;
   for (const waiter of question.waiters) {
     if (await handOffLater(waiter.conversationId, { category: "NOT_IN_KB", reason: unansweredReason(question.question) })) handed += 1;
-    await prisma.ownerQuestionWaiter.updateMany({ where: { id: waiter.id, delivery: "PENDING" }, data: { delivery: "HANDED_OFF" } });
+    await prisma.ownerQuestionWaiter.updateMany({ where: { id: waiter.id, delivery: { in: WAITING } }, data: { delivery: "HANDED_OFF" } });
   }
   return `handed off ${handed} of ${question.waiters.length}`;
 }
