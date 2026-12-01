@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** Sending the bot's pictures and comparisons (PLAN.md 6.14). */
 const db = vi.hoisted(() => ({
-  product: { findMany: vi.fn() },
+  product: { findMany: vi.fn(), findFirst: vi.fn() },
   productAttribute: { findMany: vi.fn() },
   facebookMessage: { create: vi.fn(), updateMany: vi.fn() },
 }));
@@ -20,7 +20,7 @@ vi.mock("@/lib/facebook/templates-send", async (importOriginal) => ({
 
 import { FacebookApiError } from "../../lib/facebook/graph";
 import { decodePostbackPayload } from "../../lib/facebook/postbacks";
-import { sendBotActions } from "../../lib/facebook/bot-actions-send";
+import { sendBotActions, sendProductPicture } from "../../lib/facebook/bot-actions-send";
 
 const conversation = {
   id: "conv_1", workspaceId: "ws_a", psid: "psid_1",
@@ -111,5 +111,38 @@ describe("the bot's pictures", () => {
     expect(await sendBotActions(conversation, [])).toEqual({ sent: 0, dropped: 0 });
     expect(await sendBotActions(conversation, [{ type: "send_colours", product: "Table basse", colours: [] }])).toEqual({ sent: 0, dropped: 1 });
     expect(send.sendTemplateMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe("the catalogue picture sent with the bot's own question about a photo", () => {
+  beforeEach(() => db.product.findFirst.mockResolvedValue({ mainImage: { publicId: "M".repeat(32) } }));
+
+  it("sends the product's main picture, tracked for the inbox and the echo", async () => {
+    await expect(sendProductPicture(conversation, "prod_wp")).resolves.toBe(true);
+    expect(db.product.findFirst.mock.calls[0][0].where).toEqual({ id: "prod_wp", workspaceId: "ws_a", status: "ACTIVE" });
+    const url = `https://app.lina.dz/api/public/media/${"M".repeat(32)}`;
+    const [pageId, token, options] = send.sendTemplateMessage.mock.calls[0];
+    expect([pageId, token, options.psid, options.metadata]).toEqual(["1001", "PAGE_TOKEN", "psid_1", "openreply:row_1"]);
+    expect(options.message).toEqual({ attachment: { type: "image", payload: { url, is_reusable: true } } });
+    // It answers no message: the question before it holds the claim.
+    const row = db.facebookMessage.create.mock.calls[0][0].data;
+    expect(row).toMatchObject({ author: "BOT", text: null, attachmentType: "image", attachmentUrl: url, sendStatus: "PENDING" });
+    expect(row.replyToMid).toBeUndefined();
+  });
+
+  it("sends nothing, and never throws: no public address, no picture, a product of another brand, a refusal from Meta", async () => {
+    vi.stubEnv("NEXTAUTH_URL", "http://localhost:3917");
+    await expect(sendProductPicture(conversation, "prod_wp")).resolves.toBe(false);
+    vi.stubEnv("NEXTAUTH_URL", "https://app.lina.dz");
+    db.product.findFirst.mockResolvedValue({ mainImage: null });
+    await expect(sendProductPicture(conversation, "prod_wp")).resolves.toBe(false);
+    db.product.findFirst.mockResolvedValue(null);
+    await expect(sendProductPicture(conversation, "prod_other")).resolves.toBe(false);
+    expect(send.sendTemplateMessage).not.toHaveBeenCalled();
+
+    db.product.findFirst.mockResolvedValue({ mainImage: { publicId: "M".repeat(32) } });
+    send.sendTemplateMessage.mockRejectedValue(new FacebookApiError("(#100) bad image", "invalid_request"));
+    await expect(sendProductPicture(conversation, "prod_wp")).resolves.toBe(false);
+    expect(db.facebookMessage.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ sendStatus: "FAILED" }) }));
   });
 });

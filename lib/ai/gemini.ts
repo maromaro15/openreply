@@ -64,6 +64,10 @@ export interface GenerateOptions {
   /** Asks for JSON matching this schema (OpenAPI subset, as the API takes it). */
   responseSchema?: Record<string, unknown>;
   temperature?: number;
+  /** How finely images are read: fewer tokens for each image when lower. The model's own default when left out. */
+  mediaResolution?: "low" | "medium" | "high";
+  /** How much the model thinks before answering (Gemini 3 and later). The model's own default when left out. */
+  thinking?: "low" | "medium" | "high";
   timeoutMs?: number;
   /** Tries in all, for errors worth retrying. */
   maxAttempts?: number;
@@ -75,7 +79,8 @@ export interface GenerateOptions {
 export interface GenerateResult {
   text: string;
   finishReason: string | null;
-  usage: { promptTokens?: number; outputTokens?: number } | null;
+  /** As Google counted them. Thinking is billed as output, on top of `outputTokens`. */
+  usage: { promptTokens?: number; outputTokens?: number; thoughtsTokens?: number } | null;
 }
 
 const BLOCKED_FINISH = new Set([
@@ -120,7 +125,7 @@ function readResult(payload: unknown): GenerateResult {
   const body = payload as {
     promptFeedback?: { blockReason?: string };
     candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] }; finishReason?: string }[];
-    usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
+    usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number };
   } | null;
   if (body?.promptFeedback?.blockReason) {
     throw new GeminiError(`Prompt blocked: ${body.promptFeedback.blockReason}`, "blocked");
@@ -142,7 +147,11 @@ function readResult(payload: unknown): GenerateResult {
     text,
     finishReason,
     usage: body?.usageMetadata
-      ? { promptTokens: body.usageMetadata.promptTokenCount, outputTokens: body.usageMetadata.candidatesTokenCount }
+      ? {
+          promptTokens: body.usageMetadata.promptTokenCount,
+          outputTokens: body.usageMetadata.candidatesTokenCount,
+          thoughtsTokens: body.usageMetadata.thoughtsTokenCount,
+        }
       : null,
   };
 }
@@ -152,6 +161,8 @@ async function attempt(options: GenerateOptions, apiKey: string): Promise<Genera
   const temperature = options.temperature ?? getGeminiTemperature();
   const generationConfig: Record<string, unknown> = {};
   if (temperature !== undefined) generationConfig.temperature = temperature;
+  if (options.mediaResolution) generationConfig.mediaResolution = `MEDIA_RESOLUTION_${options.mediaResolution.toUpperCase()}`;
+  if (options.thinking) generationConfig.thinkingConfig = { thinkingLevel: options.thinking };
   if (options.responseSchema) {
     generationConfig.responseMimeType = "application/json";
     generationConfig.responseSchema = options.responseSchema;

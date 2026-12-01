@@ -228,7 +228,13 @@ function MessageBubble({ message, fb, locale, now }: { message: ThreadMessage; f
                     ? t("Could be: {names}", { names: message.photo.names.join(" / ") })
                     : message.photo.kind === "unsure"
                       ? t("Maybe: {name}, to confirm", { name: message.photo.names[0] ?? "" })
-                      : t("Not recognised")}
+                      : message.photo.kind === "receipt"
+                        ? t("Payment receipt")
+                        : message.photo.kind === "problem"
+                          ? t("A problem with what they received")
+                          : message.photo.kind === "place" || message.photo.kind === "other"
+                            ? t("Not a product photo")
+                            : t("Not recognised")}
           </p>
         )}
         {message.photo?.status === "FAILED" && message.photo.error && (

@@ -42,7 +42,7 @@ const db = vi.hoisted(() => ({
 const graph = vi.hoisted(() => ({ sendMessage: vi.fn(), getMessengerProfileName: vi.fn() }));
 const ai = vi.hoisted(() => ({ generateJson: vi.fn() }));
 const queue = vi.hoisted(() => ({ add: vi.fn() }));
-const pictures = vi.hoisted(() => ({ sendBotActions: vi.fn() }));
+const pictures = vi.hoisted(() => ({ sendBotActions: vi.fn(), sendProductPicture: vi.fn() }));
 
 vi.mock("@/lib/db/client", () => ({ prisma: db }));
 vi.mock("@/lib/facebook/graph", async (importOriginal) => ({
@@ -761,6 +761,177 @@ describe("a customer's photo (phase 12)", () => {
       expect.objectContaining({ data: expect.objectContaining({ handoffCategory: "OTHER", handoffReason: SYSTEM_REASONS.attachment }) })
     );
     expect(ai.generateJson).not.toHaveBeenCalled();
+  });
+});
+
+describe("a photo without a code: the bot asks in its own fixed words", () => {
+  const usage = { model: "gemini-flash-latest", requests: 2, promptTokens: 4500, outputTokens: 60, thoughtsTokens: 200 };
+  const photo = (recognition: unknown, overrides: Record<string, unknown> = {}) =>
+    inbound("m_in_2", { text: null, attachmentType: "image", attachmentUrl: "https://cdn/p.jpg", imageAnalysis: { status: "DONE", recognition, usage }, ...overrides });
+  const row = (fields: Record<string, unknown>) => ({
+    code: null, price: null, available: true, landingUrl: null, description: null, howToUse: null, attributes: {},
+    strengths: [], comparisons: null, suitableFor: null, objections: [], variants: [], related: [], ...fields,
+  });
+  const WP = row({ id: "prod_wp", name: "Papier peint 3D", code: "WP-12", price: "1200 DA" });
+  const LP = row({ id: "prod_lp", name: "Lambris PVC", code: "LP-7", price: "900 DA" });
+  const UNSURE = { kind: "unsure", via: "image", productId: "prod_wp", productName: "Papier peint 3D", codes: [] };
+  const CLOSE = { kind: "close", options: [{ productId: "prod_wp", productName: "Papier peint 3D" }, { productId: "prod_lp", productName: "Lambris PVC" }], codes: [] };
+  const NONE = { kind: "none", codes: ["99"], description: "a grey roll" };
+  const other = (what: string) => ({ kind: "other", what, codes: [], description: "" });
+  const said = () => graph.sendMessage.mock.calls.map(([, , message]) => (message as { text: string }).text);
+  const marks = () => db.facebookMessage.update.mock.calls.filter(([args]) => "imageAnalysis" in (args as { data: object }).data);
+  const handedOff = (category: string, reason: string) =>
+    expect(db.facebookConversation.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ handoffCategory: category, handoffReason: reason }) })
+    );
+
+  beforeEach(() => {
+    db.product.findMany.mockResolvedValue([WP, LP]);
+    pictures.sendProductPicture.mockResolvedValue(true);
+  });
+
+  it("one product from the picture: «تقصد…؟» with its catalogue picture, no price, and the model is not asked", async () => {
+    s.pending = [photo(UNSURE)];
+    s.history = [...s.pending];
+    await expect(processBotReplyJob(job())).resolves.toBe("asked_photo");
+    expect(ai.generateJson).not.toHaveBeenCalled();
+    expect(said()).toEqual(["تقصد «Papier peint 3D»؟"]);
+    expect(said().join(" ")).not.toMatch(/1200|900|DA/);
+    // Claimed on the customer's message, like any reply: never sent twice.
+    expect(db.facebookMessage.create).toHaveBeenCalledWith({ data: expect.objectContaining({ replyToMid: "m_in_2", author: "BOT", text: "تقصد «Papier peint 3D»؟" }) });
+    expect(pictures.sendProductPicture).toHaveBeenCalledWith(expect.objectContaining({ id: "conv_1", psid: "psid_1" }), "prod_wp");
+    expect(graph.sendMessage.mock.invocationCallOrder[0]).toBeLessThan(pictures.sendProductPicture.mock.invocationCallOrder[0]);
+    // The photo remembers what was asked, with what its reading cost.
+    expect(marks()).toEqual([[{ where: { id: "msg_m_in_2" }, data: { imageAnalysis: { status: "DONE", recognition: UNSURE, usage, asked: "confirm" } } }]]);
+  });
+
+  it("two close products: asks for the code written in the post, and sends no picture", async () => {
+    s.pending = [photo(CLOSE)];
+    s.history = [...s.pending];
+    await expect(processBotReplyJob(job())).resolves.toBe("asked_photo");
+    expect(said()).toEqual(["ما قدرتش نفرّق بين «Papier peint 3D» و«Lambris PVC» من الصورة. ابعثلي الكود المكتوب في المنشور."]);
+    expect(pictures.sendProductPicture).not.toHaveBeenCalled();
+    expect(ai.generateJson).not.toHaveBeenCalled();
+    expect(marks()[0][0]).toMatchObject({ data: { imageAnalysis: { asked: "code" } } });
+  });
+
+  it("nothing recognised: asks for the code once; a second unknown photo goes to a person", async () => {
+    s.pending = [photo(NONE)];
+    s.history = [...s.pending];
+    await expect(processBotReplyJob(job())).resolves.toBe("asked_photo");
+    expect(said()).toEqual(["ما عرفتش المنتوج من الصورة. ابعثلي الكود المكتوب في المنشور."]);
+    expect(marks()[0][0]).toMatchObject({ data: { imageAnalysis: { asked: "code" } } });
+
+    vi.clearAllMocks();
+    const first = inbound("m_in_1", { text: null, attachmentType: "image", imageAnalysis: { status: "DONE", recognition: NONE, asked: "code" } });
+    s.pending = [photo(CLOSE)];
+    s.history = [s.pending[0], first];
+    await expect(processBotReplyJob(job())).resolves.toBe("handed_off");
+    handedOff("OTHER", SYSTEM_REASONS.photoUnknown);
+    expect(said()).toEqual(["نرجعولك"]);
+    expect(ai.generateJson).not.toHaveBeenCalled();
+
+    // A product the next picture points at is still asked about.
+    vi.clearAllMocks();
+    s.pending = [photo(UNSURE)];
+    s.history = [s.pending[0], first];
+    await expect(processBotReplyJob(job())).resolves.toBe("asked_photo");
+    expect(said()).toEqual(["تقصد «Papier peint 3D»؟"]);
+  });
+
+  it("speaks French to a customer who writes in Latin letters", async () => {
+    s.pending = [photo(UNSURE)];
+    s.history = [s.pending[0], inbound("m_in_1", { text: "Bonjour, c'est combien ?" })];
+    await processBotReplyJob(job());
+    expect(said()).toEqual(["Vous parlez de «Papier peint 3D» ?"]);
+
+    vi.clearAllMocks();
+    s.pending = [photo(NONE)];
+    s.history = [s.pending[0], inbound("m_in_1", { text: "bonjour" }), inbound("m_in_0", { text: "سلام" })];
+    await processBotReplyJob(job());
+    expect(said()).toEqual(["Je n'ai pas reconnu le produit sur la photo. Envoyez-moi le code écrit dans la publication."]);
+  });
+
+  it("leaves the turn to the model when the customer names a product in writing with the photo", async () => {
+    s.pending = [photo(UNSURE, { text: "شحال Lambris PVC؟" })];
+    s.history = [...s.pending];
+    modelSays({ customer_state: "PRICE_ONLY", handoff: false, category: "NONE", reason: "", reply: "سعرو 900 DA", order: {} });
+    await expect(processBotReplyJob(job())).resolves.toBe("replied");
+    expect(ai.generateJson).toHaveBeenCalledTimes(1);
+    expect(pictures.sendProductPicture).not.toHaveBeenCalled();
+    expect(marks()).toEqual([]);
+  });
+
+  it("leaves the turn to the model when a written code named the product in another photo of the turn", async () => {
+    const coded = inbound("m_in_1", {
+      text: null,
+      attachmentType: "image",
+      imageAnalysis: { status: "DONE", recognition: { kind: "match", via: "code", productId: "prod_wp", productName: "Papier peint 3D", variant: null, codes: ["WP 12"] } },
+    });
+    s.pending = [coded, photo(NONE)];
+    s.history = [...s.pending].reverse();
+    modelSays({ customer_state: "PRICE_ONLY", handoff: false, category: "NONE", reason: "", reply: "سعرو 1200 DA", order: {} });
+    await expect(processBotReplyJob(job())).resolves.toBe("replied");
+    expect(said()).toEqual(["سعرو 1200 DA"]);
+  });
+
+  it("a payment receipt goes to a person at once, and so does a problem with an order, as a complaint", async () => {
+    s.pending = [photo(other("receipt"))];
+    s.history = [...s.pending];
+    await expect(processBotReplyJob(job())).resolves.toBe("handed_off");
+    handedOff("OTHER", SYSTEM_REASONS.receipt);
+    expect(said()).toEqual(["نرجعولك"]);
+    expect(ai.generateJson).not.toHaveBeenCalled();
+
+    vi.clearAllMocks();
+    s.pending = [photo(other("problem"), { text: "وصلتني مكسورة" })];
+    s.history = [...s.pending];
+    await expect(processBotReplyJob(job())).resolves.toBe("handed_off");
+    handedOff("COMPLAINT", SYSTEM_REASONS.orderProblem);
+    expect(ai.generateJson).not.toHaveBeenCalled();
+  });
+
+  it("guesses no product from the customer's own room or from anything else: the model answers what they wrote", async () => {
+    for (const [what, line] of [
+      ["place", "their own room or wall, not a product of the shop: guess no product from it"],
+      ["other", "does not show a product: do not comment on it"],
+    ]) {
+      vi.clearAllMocks();
+      s.pending = [photo(other(what), { text: "واش عندكم؟" })];
+      s.history = [...s.pending];
+      modelSays({ customer_state: "NEUTRAL", handoff: false, category: "NONE", reason: "", reply: "على أي منتوج تسقسي؟", order: {} });
+      await expect(processBotReplyJob(job())).resolves.toBe("replied");
+      expect(ai.generateJson.mock.calls[0][0].contents[0].parts[0].text).toContain(line);
+      expect(pictures.sendProductPicture).not.toHaveBeenCalled();
+    }
+  });
+
+  it("after «إيه», the model answers with the card of the product the bot asked about", async () => {
+    const asked = inbound("m_in_1", { text: null, attachmentType: "image", imageAnalysis: { status: "DONE", recognition: UNSURE, asked: "confirm" } });
+    const question = { id: "out_0", direction: "OUTBOUND", author: "BOT", origin: "OPENREPLY", mid: "m_out_0", text: "تقصد «Papier peint 3D»؟", attachmentType: null, sendStatus: "SENT", sentAt: new Date("2026-11-25T11:59:40Z") };
+    s.pending = [inbound("m_in_2", { text: "إيه بشحال؟" })];
+    s.history = [s.pending[0], question, asked];
+    modelSays({ customer_state: "PRICE_ONLY", handoff: false, category: "NONE", reason: "", reply: "سعرو 1200 DA", order: {} });
+    await expect(processBotReplyJob(job())).resolves.toBe("replied");
+    const { systemInstruction, contents } = ai.generateJson.mock.calls[0][0];
+    expect(systemInstruction).toContain("#### Papier peint 3D");
+    expect(contents[0].parts[0].text).toContain("may show «Papier peint 3D», and the customer is asked to confirm it");
+    expect(contents[0].parts[0].text).toContain("تقصد «Papier peint 3D»؟");
+    expect(said()).toEqual(["سعرو 1200 DA"]);
+  });
+
+  it("a question that did not go through is handled as any reply, and nothing is marked", async () => {
+    s.pending = [photo(UNSURE)];
+    s.history = [...s.pending];
+    graph.sendMessage.mockRejectedValue(new FacebookApiError("timeout", "ambiguous"));
+    await expect(processBotReplyJob(job())).resolves.toBe("unconfirmed");
+    expect(pictures.sendProductPicture).not.toHaveBeenCalled();
+    expect(marks()).toEqual([]);
+
+    vi.clearAllMocks();
+    graph.sendMessage.mockRejectedValue(new FacebookApiError("down", "unreachable"));
+    await expect(processBotReplyJob(job())).rejects.toThrow("down");
+    expect(db.facebookMessage.deleteMany).toHaveBeenCalledWith({ where: { id: "out_1", sendStatus: "PENDING" } });
   });
 });
 

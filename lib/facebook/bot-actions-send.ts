@@ -147,6 +147,35 @@ async function sendTracked(conversation: Conversation, row: Row, send: (metadata
 }
 
 /**
+ * One product's catalogue picture, after the bot's own question about it
+ * («تقصد…؟»). Never throws: the question already went out, and a picture
+ * that fails is only logged. False when nothing was sent (no public https
+ * address, no picture).
+ */
+export async function sendProductPicture(conversation: Conversation, productId: string): Promise<boolean> {
+  const base = publicBaseUrl();
+  if (!base) return false;
+  try {
+    const product = await prisma.product.findFirst({
+      where: { id: productId, workspaceId: conversation.workspaceId, status: "ACTIVE" },
+      select: { mainImage: { select: { publicId: true } } },
+    });
+    if (!product?.mainImage) return false;
+    const url = `${base}${publicImagePath(product.mainImage.publicId)}`;
+    const token = pageToken(conversation.page);
+    await sendTracked(conversation, { text: null, attachmentType: "image", attachmentUrl: url }, (metadata) =>
+      sendTemplateMessage(conversation.page.pageId, token, { psid: conversation.psid, message: buildImageAttachment(url), metadata }).then(
+        (result) => result.messageId
+      )
+    );
+    return true;
+  } catch (error) {
+    console.warn(`[Facebook bot] ${conversation.id}: picture not sent:`, error instanceof Error ? error.message : error);
+    return false;
+  }
+}
+
+/**
  * Plan the model's actions against the catalog and send them. Never throws:
  * the text reply already went out, and a picture that fails is only logged.
  */

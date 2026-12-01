@@ -59,6 +59,22 @@ describe("the request", () => {
     });
   });
 
+  it("asks for a coarser reading of images and for less thinking only when told, and counts the thinking", async () => {
+    fetchImpl.mockImplementation(async () =>
+      reply({
+        candidates: [{ content: { role: "model", parts: [{ text: "ok" }] }, finishReason: "STOP" }],
+        usageMetadata: { promptTokenCount: 544, candidatesTokenCount: 4, thoughtsTokenCount: 92 },
+      })
+    );
+    const result = await generateContent({ ...base, mediaResolution: "medium", thinking: "low", fetchImpl: fetchImpl as unknown as typeof fetch });
+    expect(JSON.parse((fetchImpl.mock.calls[0][1] as RequestInit).body as string).generationConfig).toEqual({
+      mediaResolution: "MEDIA_RESOLUTION_MEDIUM",
+      thinkingConfig: { thinkingLevel: "low" },
+    });
+    // Thinking is billed as output, on top of the answer's own tokens.
+    expect(result.usage).toEqual({ promptTokens: 544, outputTokens: 4, thoughtsTokens: 92 });
+  });
+
   it("leaves the temperature to the model unless GEMINI_TEMPERATURE is set", async () => {
     fetchImpl.mockImplementation(async () => answer("ok"));
     await generateContent({ ...base, fetchImpl: fetchImpl as unknown as typeof fetch });

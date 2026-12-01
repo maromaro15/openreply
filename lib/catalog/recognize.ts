@@ -4,10 +4,11 @@
  * Pure: the catalogue lookup is given (findByCodeKey bound to a workspace),
  * so this decides without a database. Only exact matches after normalisation
  * count, and any doubt becomes a question to the customer: a misread digit
- * must never turn into a confident price for the wrong colour.
+ * must never turn into a confident price for the wrong colour. A product
+ * recognised by its picture alone is always a question first.
  */
 import type { ImageMatch, ImageReading } from "@/lib/ai/vision";
-import { foldText, MAX_CODE_LENGTH, normalizeCode } from "./codes";
+import { MAX_CODE_LENGTH, normalizeCode } from "./codes";
 import type { CodeMatch } from "./products";
 
 /** findByCodeKey bound to a workspace. */
@@ -27,8 +28,13 @@ export type Recognition =
       options: { productId: string; productName: string; variantCode: string | null; variantName: string | null }[];
       codes: string[];
     }
+  /** One product, by its picture alone: the customer is asked before anything is said about it. */
   | { kind: "unsure"; via: "image"; productId: string; productName: string; codes: string[] }
-  | { kind: "none"; codes: string[]; description: string };
+  /** Two products the pictures cannot tell apart. */
+  | { kind: "close"; options: { productId: string; productName: string }[]; codes: string[] }
+  | { kind: "none"; codes: string[]; description: string }
+  /** Not a product to look up: a payment receipt, a problem with an order, the customer's own room, anything else. */
+  | { kind: "other"; what: "receipt" | "problem" | "place" | "other"; codes: string[]; description: string };
 
 export const MAX_AMBIGUOUS_OPTIONS = 5;
 const MAX_LOOKUPS = 20;
@@ -110,56 +116,29 @@ export async function recognizeFromCodes(codes: string[], lookup: CodeLookup): P
 
 // ─── By image ───────────────────────────────────────────────────────────────
 
-// Words of a description that say nothing about the product.
-const STOP_WORDS = new Set(["a", "an", "and", "the", "of", "with", "in", "on", "for", "or", "to", "its", "is"]);
-
-/** The distinct words of a text, folded; Latin plurals as their singular ("curtains" → "curtain"). */
-function words(text: string): Set<string> {
-  const found = new Set<string>();
-  for (const [word] of foldText(text).matchAll(/[\p{L}\p{N}]+/gu)) {
-    if (STOP_WORDS.has(word)) continue;
-    found.add(/^[a-z]{4,}s$/.test(word) && !word.endsWith("ss") ? word.slice(0, -1) : word);
-  }
-  return found;
+/** An image that is no product to look up (a receipt, a damaged parcel, anything else), or null. */
+export function recognitionFromKind(reading: ImageReading): Recognition | null {
+  if (reading.kind !== "receipt" && reading.kind !== "problem" && reading.kind !== "other") return null;
+  return { kind: "other", what: reading.kind, codes: [...reading.codes], description: reading.description };
 }
 
 /**
- * The ids of the products whose text shares the most words with the
- * description, best first, at most max. Ties keep the given order, so
- * products sharing no word still fill the list when there is room.
+ * The image match as a recognition. A picture alone never names a product for
+ * sure: one candidate is a question («تقصد…؟»), two are a request for the
+ * code, none is not recognised (or the customer's own room).
  */
-export function pickCandidates(description: string, products: { id: string; text: string }[], max: number): string[] {
-  const limit = Math.floor(max);
-  if (!(limit > 0)) return [];
-  const wanted = words(description);
-  const seen = new Set<string>();
-  const scored: { id: string; score: number; index: number }[] = [];
-  products.forEach((product, index) => {
-    if (seen.has(product.id)) return;
-    seen.add(product.id);
-    const have = words(product.text);
-    let score = 0;
-    for (const word of wanted) if (have.has(word)) score += 1;
-    scored.push({ id: product.id, score, index });
-  });
-  scored.sort((a, b) => b.score - a.score || a.index - b.index);
-  return scored.slice(0, limit).map((entry) => entry.id);
-}
-
-/** The image match as a recognition: sure → match, probable → unsure (ask), else none. */
 export function recognitionFromImageMatch(
   match: ImageMatch,
   candidates: { id: string; name: string }[],
   reading: ImageReading
 ): Recognition {
-  const candidate = match.candidateId === null ? undefined : candidates.find((entry) => entry.id === match.candidateId);
+  const found = match.candidateIds.flatMap((id) => candidates.find((entry) => entry.id === id) ?? []);
   const codes = [...reading.codes];
-  if (candidate && match.confidence === "high") {
-    return { kind: "match", via: "image", productId: candidate.id, productName: candidate.name, variant: null, codes };
+  if (found.length === 1) return { kind: "unsure", via: "image", productId: found[0].id, productName: found[0].name, codes };
+  if (found.length > 1) {
+    return { kind: "close", options: found.slice(0, 2).map((entry) => ({ productId: entry.id, productName: entry.name })), codes };
   }
-  if (candidate && match.confidence === "medium") {
-    return { kind: "unsure", via: "image", productId: candidate.id, productName: candidate.name, codes };
-  }
+  if (reading.kind === "place") return { kind: "other", what: "place", codes, description: reading.description };
   return { kind: "none", codes, description: reading.description };
 }
 
@@ -200,8 +179,51 @@ export function recognitionPromptLine(recognition: Recognition): string {
       return `The customer's photo could be ${joinOr(options)}: ask which one before answering.`;
     }
     case "unsure":
-      return `The customer's photo may show ${quoted(recognition.productName)}, but it is not certain: ask the customer to confirm.`;
+      return `The customer's photo may show ${quoted(recognition.productName)}, and the customer is asked to confirm it: it is that product only once they say so. If they say it is not, ask for the code written in the post and suggest no other product. The photo does not tell the colour: ask for the colour or its code in writing when the answer depends on it.`;
+    case "close":
+      return `The customer's photo could be ${joinOr(recognition.options.map((option) => quoted(option.productName)))} and the pictures cannot tell which: the customer is asked for the code written in the post. Without a code, hand off.`;
     case "none":
-      return "The product in the customer's photo was not recognised: ask for its name or code, or hand off.";
+      return "The product in the customer's photo was not recognised: the customer is asked for the code written in the post. Without a code or a product name, hand off.";
+    case "other":
+      if (recognition.what === "receipt") return "The customer's photo is a payment receipt: a person checks it.";
+      if (recognition.what === "problem") return "The customer's photo shows a problem with what they received: a person looks at it.";
+      if (recognition.what === "place") {
+        return "The customer's photo shows their own room or wall, not a product of the shop: guess no product from it. Answer what they wrote, or ask which product they are asking about.";
+      }
+      return "The customer's photo does not show a product: do not comment on it. Answer what they wrote, or ask how you can help.";
+  }
+}
+
+// ─── The bot's own words ────────────────────────────────────────────────────
+
+/**
+ * What the bot says about a photo by itself, in fixed words: the model is not
+ * asked, so no price and no detail of a product the customer did not confirm
+ * can be in it. Null when the photo needs no question from the code.
+ */
+export function photoQuestion(recognition: Recognition, french = false): { ask: "confirm" | "code"; text: string } | null {
+  switch (recognition.kind) {
+    case "unsure": {
+      const name = quoted(recognition.productName);
+      return { ask: "confirm", text: french ? `Vous parlez de ${name} ?` : `تقصد ${name}؟` };
+    }
+    case "close": {
+      const [a, b] = recognition.options.map((option) => quoted(option.productName));
+      return {
+        ask: "code",
+        text: french
+          ? `Je n'arrive pas à distinguer ${a} et ${b} sur la photo. Envoyez-moi le code écrit dans la publication.`
+          : `ما قدرتش نفرّق بين ${a} و${b} من الصورة. ابعثلي الكود المكتوب في المنشور.`,
+      };
+    }
+    case "none":
+      return {
+        ask: "code",
+        text: french
+          ? "Je n'ai pas reconnu le produit sur la photo. Envoyez-moi le code écrit dans la publication."
+          : "ما عرفتش المنتوج من الصورة. ابعثلي الكود المكتوب في المنشور.",
+      };
+    default:
+      return null;
   }
 }

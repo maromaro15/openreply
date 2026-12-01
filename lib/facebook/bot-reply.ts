@@ -17,6 +17,12 @@
  * One exception, when the brand turned it on: an answer that is simply not
  * in the knowledge base is asked to the brand owner on Telegram, and the
  * conversation stays with the bot (lib/questions/ask.ts).
+ *
+ * A photo the bot recognised by its picture alone is never answered at once:
+ * the bot first asks «تقصد…؟» in fixed words of its own, with the product's
+ * catalogue picture, and the model is not called. A photo it did not
+ * recognise gets a request for the code written in the post, once. A
+ * payment receipt or a problem with an order goes to a person.
  */
 import type { Job } from "bullmq";
 import { Prisma, type FacebookConversation, type FacebookMessage, type FacebookPage } from "@/app/generated/prisma/client";
@@ -30,9 +36,9 @@ import { getBotSettings, listKnowledge, type BotSettingsView } from "@/lib/bot/k
 import { mergeOrder, parseOrderDraft, type OrderDraft } from "@/lib/bot/order";
 import { goalCollectsOrder, type CustomerStateValue } from "@/lib/bot/persona";
 import { isOrderReady } from "@/lib/bot/persona-store";
-import { recognitionPromptLine } from "@/lib/catalog/recognize";
+import { photoQuestion, recognitionPromptLine, type Recognition } from "@/lib/catalog/recognize";
 import { IMAGE, parseImageAnalysis, recognizedProductIds } from "./image-recognition";
-import { PICTURES, sendBotActions } from "./bot-actions-send";
+import { PICTURES, sendBotActions, sendProductPicture } from "./bot-actions-send";
 import { ltrCodes } from "@/lib/catalog/bidi";
 import { loadCatalogForBot, rememberFocus } from "@/lib/catalog/bot";
 import {
@@ -72,6 +78,8 @@ export type BotReplyOutcome =
   | "sticker_only"
   | "waiting_transcript"
   | "replied"
+  /** The bot asked about a photo in its own fixed words («تقصد…؟», or the code of the post). */
+  | "asked_photo"
   /** The brand owner was asked on Telegram; the customer was told to wait. */
   | "asked_owner"
   /** The customer asked again what the owner has not answered yet, and was already told so. */
@@ -128,6 +136,24 @@ export function toPromptMessages(messages: FacebookMessage[]): PromptMessage[] {
     if (message.text) result.push({ from: "page", by, text: message.text });
   }
   return result;
+}
+
+type TurnPhoto = { message: FacebookMessage; recognition: Recognition };
+
+/**
+ * The photo of a turn the bot asks about by itself: the newest one that needs
+ * a question. None when a written code named a product in one of the turn's
+ * photos: the model answers that, as it answers a code typed by the customer.
+ */
+function photoToAsk(photos: TurnPhoto[]): TurnPhoto | null {
+  if (photos.some(({ recognition }) => recognition.kind === "match" || recognition.kind === "ambiguous")) return null;
+  return [...photos].reverse().find(({ recognition }) => photoQuestion(recognition) !== null) ?? null;
+}
+
+/** The customer's last written message is in Latin letters: the bot's own words are in French. */
+function writesFrench(messages: FacebookMessage[]): boolean {
+  const last = [...messages].reverse().find((message) => message.direction === "INBOUND" && /\p{L}/u.test(message.text ?? ""));
+  return !!last?.text && /\p{Script=Latin}/u.test(last.text) && !/\p{Script=Arabic}/u.test(last.text);
 }
 
 /**
@@ -426,7 +452,7 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
     return "waiting_transcript";
   }
 
-  const handoffBy = (category: "OTHER" | "AUDIO_FAILED", reason: string) =>
+  const handoffBy = (category: "OTHER" | "AUDIO_FAILED" | "COMPLAINT", reason: string) =>
     handOff(conversation, triggerMid, { kind: "handoff", category, reason, source: "system" }, settings);
 
   // A photo the code could read goes to the model; a video, a file, or a
@@ -443,6 +469,15 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
   if (pending.some((message) => message.attachmentType === AUDIO && message.transcriptStatus !== "DONE")) {
     return handoffBy("AUDIO_FAILED", SYSTEM_REASONS.audio);
   }
+  // The photos of this turn, as the code read them. A payment receipt or a
+  // problem with an order is a person's to look at, at once.
+  const photos = pending.flatMap((message): TurnPhoto[] => {
+    const analysis = message.attachmentType === IMAGE ? parseImageAnalysis(message.imageAnalysis) : null;
+    return analysis?.status === "DONE" ? [{ message, recognition: analysis.recognition }] : [];
+  });
+  const whats = photos.map(({ recognition }) => (recognition.kind === "other" ? recognition.what : null));
+  if (whats.includes("receipt")) return handoffBy("OTHER", SYSTEM_REASONS.receipt);
+  if (whats.includes("problem")) return handoffBy("COMPLAINT", SYSTEM_REASONS.orderProblem);
   const lastHour = await prisma.facebookMessage.count({
     // One per turn: the reply or handoff it claimed (`replyToMid`), with any pictures it sent.
     where: { conversationId, author: "BOT", direction: "OUTBOUND", replyToMid: { not: null }, sentAt: { gte: new Date(Date.now() - HOUR_MS) } },
@@ -485,6 +520,84 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
   );
 
   const codes = catalog.products.flatMap((product) => [product.code ?? "", ...product.variants.map((variant) => variant.code)]);
+  const orderReadyHandoff = orderReadyHandoffOf(settings);
+
+  /**
+   * Send the turn's one message, claimed on the trigger, then `afterSent`.
+   * A send that did not go through ends as it must: tried again, or with a person.
+   */
+  const deliver = async (text: string, orderReady: boolean, afterSent: () => Promise<BotReplyOutcome>): Promise<BotReplyOutcome> => {
+    const sent = await sendClaimed(conversation, triggerMid, text, codes);
+    if (sent.status === "sent") return afterSent();
+    if (sent.status === "duplicate") return "duplicate";
+
+    const error = sent.error;
+    if (error.kind === "ambiguous") {
+      // It may have been delivered: never sent a second time.
+      await settle(sent.rowId, error);
+      if (orderReady) await handOff(conversation, triggerMid, orderReadyHandoff, settings, { tellCustomer: false });
+      return "unconfirmed";
+    }
+    if (error.kind === "unreachable" || error.kind === "rate_limit") {
+      // Nothing went out: free the claim and let BullMQ try again later.
+      await prisma.facebookMessage.deleteMany({ where: { id: sent.rowId, sendStatus: "PENDING" } });
+      if (job.attemptsMade + 1 < (job.opts.attempts ?? 1)) throw error;
+      return handOff(
+        conversation,
+        triggerMid,
+        orderReady
+          ? orderReadyHandoff
+          : { kind: "handoff", category: "OTHER", reason: SYSTEM_REASONS.facebookUnreachable, source: "system" },
+        settings,
+        { tellCustomer: false }
+      );
+    }
+    await settle(sent.rowId, error);
+    if (error.kind === "token_invalid") await markTokenInvalid(page, error);
+    // Refused for good (the window, the person's settings, a dead token...): a
+    // person takes over, and a complete order still reaches the team. Telling
+    // the customer would be refused the same way.
+    await handOff(
+      conversation,
+      triggerMid,
+      orderReady
+        ? orderReadyHandoff
+        : {
+            kind: "handoff",
+            category: "OTHER",
+            reason: error.kind === "token_invalid" ? SYSTEM_REASONS.tokenInvalid : SYSTEM_REASONS.replyRefused,
+            source: "system",
+          },
+      settings,
+      { tellCustomer: false }
+    );
+    return "failed";
+  };
+
+  // A photo known by its picture alone, or not known: the bot asks in fixed
+  // words, without the model, so no price goes out before the customer
+  // answers. Not when the customer named a product in writing with the photo.
+  const asking = photoToAsk(photos);
+  if (asking && mentionedProductIds(catalog.products, pending.map((message) => message.text ?? message.transcript ?? "")).length === 0) {
+    const question = photoQuestion(asking.recognition, writesFrench(history));
+    if (question) {
+      // The code was asked for once and another photo is unknown: a person takes over.
+      // ponytail: "once" is within the messages the bot reads back (BOT_HISTORY_MESSAGES), not for ever.
+      const askedBefore = history.some((message) => {
+        const analysis = parseImageAnalysis(message.imageAnalysis);
+        return analysis?.status === "DONE" && analysis.asked === "code";
+      });
+      if (question.ask === "code" && askedBefore) return handoffBy("OTHER", SYSTEM_REASONS.photoUnknown);
+      return deliver(question.text, false, async () => {
+        await prisma.facebookMessage.update({
+          where: { id: asking.message.id },
+          data: { imageAnalysis: { ...(asking.message.imageAnalysis as Prisma.JsonObject), asked: question.ask } },
+        });
+        if (asking.recognition.kind === "unsure") await sendProductPicture(conversation, asking.recognition.productId);
+        return "asked_photo";
+      });
+    }
+  }
   // Asking the brand owner on Telegram, when the brand turned it on and has someone to ask.
   const ask = await askOwnerSetup(conversation.workspaceId, settings);
   const open = ask ? await openQuestions(conversation.workspaceId, conversationId, cards) : [];
@@ -525,7 +638,6 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
       : previousDraft;
   await recordCustomer(conversation, triggerMid, answer.customerState, draft, previousDraft);
   const orderReady = isOrderReady(settings, answer.customerState, draft);
-  const orderReadyHandoff = orderReadyHandoffOf(settings);
 
   // What goes to the customer: the model's reply, or, once the owner is asked, the waiting message.
   let reply = answer.decision.kind === "reply" ? answer.decision.text : null;
@@ -567,56 +679,12 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
   if (!fresh || fresh.mode !== "BOT" || fresh.needsHuman) return "not_bot";
   if (!isBotWindowOpen(fresh.lastInboundAt)) return "window_closed";
 
-  const sent = await sendClaimed(conversation, triggerMid, reply, codes);
-  if (sent.status === "sent") {
+  return deliver(reply, orderReady, async () => {
     // The pictures or the comparison it asked for, after its words.
     if (answer.actions.length && !askedOwner) await sendBotActions(conversation, answer.actions);
     if (!orderReady) return askedOwner ? "asked_owner" : "replied";
     // The reply thanked the customer: the team is told, the customer is not again.
     await handOff(conversation, triggerMid, orderReadyHandoff, settings, { tellCustomer: false });
     return "order_ready";
-  }
-  if (sent.status === "duplicate") return "duplicate";
-
-  const error = sent.error;
-  if (error.kind === "ambiguous") {
-    // It may have been delivered: never sent a second time.
-    await settle(sent.rowId, error);
-    if (orderReady) await handOff(conversation, triggerMid, orderReadyHandoff, settings, { tellCustomer: false });
-    return "unconfirmed";
-  }
-  if (error.kind === "unreachable" || error.kind === "rate_limit") {
-    // Nothing went out: free the claim and let BullMQ try again later.
-    await prisma.facebookMessage.deleteMany({ where: { id: sent.rowId, sendStatus: "PENDING" } });
-    if (job.attemptsMade + 1 < (job.opts.attempts ?? 1)) throw error;
-    return handOff(
-      conversation,
-      triggerMid,
-      orderReady
-        ? orderReadyHandoff
-        : { kind: "handoff", category: "OTHER", reason: SYSTEM_REASONS.facebookUnreachable, source: "system" },
-      settings,
-      { tellCustomer: false }
-    );
-  }
-  await settle(sent.rowId, error);
-  if (error.kind === "token_invalid") await markTokenInvalid(page, error);
-  // Refused for good (the window, the person's settings, a dead token...): a
-  // person takes over, and a complete order still reaches the team. Telling
-  // the customer would be refused the same way.
-  await handOff(
-    conversation,
-    triggerMid,
-    orderReady
-      ? orderReadyHandoff
-      : {
-          kind: "handoff",
-          category: "OTHER",
-          reason: error.kind === "token_invalid" ? SYSTEM_REASONS.tokenInvalid : SYSTEM_REASONS.replyRefused,
-          source: "system",
-        },
-    settings,
-    { tellCustomer: false }
-  );
-  return "failed";
+  });
 }

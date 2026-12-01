@@ -238,8 +238,13 @@ function photoView(message: FacebookMessage) {
           ? recognition.options.map((option) =>
               option.variantCode ? `${option.productName} · ${option.variantCode}` : option.productName
             )
-          : [];
-  return { status: "DONE" as const, kind: recognition.kind, names, error: null };
+          : recognition.kind === "close"
+            ? recognition.options.map((option) => option.productName)
+            : [];
+  // Two close products read as "could be"; what is no product says what it is.
+  const kind =
+    recognition.kind === "close" ? ("ambiguous" as const) : recognition.kind === "other" ? recognition.what : recognition.kind;
+  return { status: "DONE" as const, kind, names, error: null };
 }
 
 export function serializeMessage(message: FacebookMessage, people: Map<string, Person> = new Map()) {
