@@ -32,7 +32,7 @@ const GROUPS: CardGroup[] = ["draft", "waiting", "approved"];
 /** One card of the server's answer, or null when it is not what the server promises. */
 export function parseCard(raw: unknown): SharedCard | null {
   if (typeof raw !== "object" || raw === null) return null;
-  const { clientId, version, sentVersion, group, data, current } = raw as Record<string, unknown>;
+  const { clientId, version, sentVersion, group, pending, data, current } = raw as Record<string, unknown>;
   if (typeof clientId !== "string" || typeof version !== "number" || typeof data !== "object" || data === null) return null;
   const read = readProduct({ ...data, id: clientId }, 0);
   if (!read) return null;
@@ -41,6 +41,7 @@ export function parseCard(raw: unknown): SharedCard | null {
     version,
     sentVersion: typeof sentVersion === "number" ? sentVersion : null,
     group: GROUPS.find((g) => g === group) ?? "draft",
+    pending: pending === true || undefined,
     data: cardOf(read),
     current: typeof current === "string" && current ? current : undefined,
   };

@@ -7,7 +7,7 @@
  * must never turn into a confident price for the wrong colour.
  */
 import type { ImageMatch, ImageReading } from "@/lib/ai/vision";
-import { MAX_CODE_LENGTH, normalizeCode } from "./codes";
+import { foldText, MAX_CODE_LENGTH, normalizeCode } from "./codes";
 import type { CodeMatch } from "./products";
 
 /** findByCodeKey bound to a workspace. */
@@ -110,24 +110,13 @@ export async function recognizeFromCodes(codes: string[], lookup: CodeLookup): P
 
 // ─── By image ───────────────────────────────────────────────────────────────
 
-/** Lower case, without accents, Arabic diacritics or tatweel, one spelling for alef, taa marbuta and alef maqsura. */
-function fold(text: string): string {
-  return text
-    .normalize("NFKD")
-    .toLowerCase()
-    .replace(/[\p{M}\p{Cf}ـ]/gu, "")
-    .replace(/[ٱأإآ]/g, "ا")
-    .replace(/ة/g, "ه")
-    .replace(/[ىی]/g, "ي");
-}
-
 // Words of a description that say nothing about the product.
 const STOP_WORDS = new Set(["a", "an", "and", "the", "of", "with", "in", "on", "for", "or", "to", "its", "is"]);
 
 /** The distinct words of a text, folded; Latin plurals as their singular ("curtains" → "curtain"). */
 function words(text: string): Set<string> {
   const found = new Set<string>();
-  for (const [word] of fold(text).matchAll(/[\p{L}\p{N}]+/gu)) {
+  for (const [word] of foldText(text).matchAll(/[\p{L}\p{N}]+/gu)) {
     if (STOP_WORDS.has(word)) continue;
     found.add(/^[a-z]{4,}s$/.test(word) && !word.endsWith("ss") ? word.slice(0, -1) : word);
   }

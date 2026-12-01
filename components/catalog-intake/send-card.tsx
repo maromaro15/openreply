@@ -2,13 +2,13 @@
 
 import { useEffect, useState } from "react";
 import { sharedColourCodes } from "@/lib/catalog/intake/client/colours";
-import { heldCounts, photoCount, splitReady } from "@/lib/catalog/intake/client/completeness";
+import { heldCounts, photoCount, splitReady, toSend } from "@/lib/catalog/intake/client/completeness";
 import { needsSending } from "@/lib/catalog/intake/client/state";
 import type { PhoneProduct } from "@/lib/catalog/intake/client/types";
 import { useForm } from "./form-context";
 import { Icon } from "./icons";
 import type { MessageKey } from "./i18n";
-import { useSend, type SendRow } from "./use-send";
+import type { Send, SendRow } from "./use-send";
 
 const ERR: Record<string, MessageKey> = {
   link_off: "err.link_off",
@@ -57,13 +57,16 @@ function Rows({ rows }: { rows: SendRow[] }) {
   );
 }
 
-/** The send card: what is ready, the button, live progress, and what happened. */
-export function SendCard({ items }: { items: PhoneProduct[] }) {
-  const { t, lang, store } = useForm();
-  const { ui, start, stop, reset } = useSend();
+/** The send card: what is ready, the button, live progress, and what happened. With products chosen on the list, the button sends those only. */
+export function SendCard({ items, send, picked, onSent }: { items: PhoneProduct[]; send: Send; picked: ReadonlySet<string> | null; onSent: () => void }) {
+  const { t, lang, store, shared: list } = useForm();
+  const { ui, start, stop, reset } = send;
   const online = useOnline();
-  const { ready, held } = splitReady(items, store.missing);
-  const toSend = ready.filter(needsSending);
+  // Held back: only what would have gone. A live product of the list that nobody changed is not counted.
+  const held = splitReady(items, store.missing).held.filter((h) => needsSending(h.product));
+  const all = toSend(items, store.missing);
+  // While products are being chosen, the button sends the chosen ones (none chosen: nothing).
+  const going = !picked ? all : picked.size ? toSend(items, store.missing, picked) : [];
   const photos = items.reduce((n, p) => n + photoCount(p), 0);
   const running = ui.kind === "running";
   // Said before the send, never blocking: one colour code in two products leaves the bot unable to tell which one a buyer means.
@@ -80,7 +83,7 @@ export function SendCard({ items }: { items: PhoneProduct[] }) {
         <p className="ci-sinfo">{t("send.empty")}</p>
       ) : (
         <p className="ci-sinfo">
-          {toSend.length > 0 ? t("send.ready", { n: toSend.length }) : t("send.nothingNew")}
+          {picked ? t("send.picked", { n: going.length, of: all.length }) : all.length > 0 ? t("send.ready", { n: all.length }) : t("send.nothingNew")}
           {" · "}
           {t("send.photosInfo", { n: photos })}
           {held.length > 0 && (
@@ -125,9 +128,20 @@ export function SendCard({ items }: { items: PhoneProduct[] }) {
       )}
 
       {!running && (
-        <button type="button" className="ci-cta ci-cta-send" disabled={toSend.length === 0} onClick={() => void start()}>
+        <button
+          type="button"
+          className="ci-cta ci-cta-send"
+          disabled={going.length === 0}
+          onClick={() => void start(picked ? going.map((p) => p.id) : undefined).then((ok) => ok && onSent())}
+        >
           <Icon name="send" flip />
-          {ui.kind === "error" ? t("send.retry") : t("send.button")}
+          {ui.kind === "error"
+            ? t("send.retry")
+            : picked
+              ? t("send.buttonPicked", { n: going.length })
+              : list.mode === "on" && all.length
+                ? t("send.buttonAll", { n: all.length })
+                : t("send.button")}
         </button>
       )}
 

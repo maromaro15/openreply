@@ -84,6 +84,7 @@ function readSync(v: unknown): SyncMark | undefined {
     v: v.v,
     sentV: typeof v.sentV === "number" ? v.sentV : null,
     group: GROUPS.find((g) => g === v.group) ?? "draft",
+    pending: v.pending === true || undefined,
     current: str(v.current) || undefined,
     base: base ? cardOf(base) : undefined,
     mine,

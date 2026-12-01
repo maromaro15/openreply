@@ -79,6 +79,8 @@ export type SharedCard = {
   /** The version the last send held; null when it was never sent. */
   sentVersion: number | null;
   group: CardGroup;
+  /** A product of the brand whose edit waits for review. */
+  pending?: boolean;
   data: CardData;
   /** What the product says today that the form cannot put back in its fields. */
   current?: string;
@@ -89,6 +91,7 @@ export type SyncMark = {
   v: number;
   sentV: number | null;
   group: CardGroup;
+  pending?: boolean;
   current?: string;
   /** The card as the server had it at `v`, kept only while this phone's card differs: what a merge compares with. */
   base?: CardData;

@@ -31,7 +31,20 @@ function cropToBlob(src: HTMLCanvasElement, x: number, y: number, size: number, 
 }
 
 /** The full-screen colour studio: one colour at a time, picked from a photo or by hand. */
-export function ColourStudio({ product, index, onClose, onOpenIndex }: { product: PhoneProduct; index: number; onClose: () => void; onOpenIndex: (i: number) => void }) {
+export function ColourStudio({
+  product,
+  index,
+  onClose,
+  onOpenIndex,
+  onOpenProduct,
+}: {
+  product: PhoneProduct;
+  index: number;
+  onClose: () => void;
+  onOpenIndex: (i: number) => void;
+  /** Leaves this colour and opens another product: the one that already holds the code. */
+  onOpenProduct: (id: string) => void;
+}) {
   const { t, lang, store, toast } = useForm();
   const [d, setD] = useState<ColourDraft>(() => draftOf(product.colours, index));
   // What the colour was when the studio opened (or was last saved): Cancel goes back to it.
@@ -50,8 +63,9 @@ export function ColourStudio({ product, index, onClose, onOpenIndex }: { product
   const codes = product.colours.map((c) => c.code);
   const suggested = !d.code ? suggestCode(codes, d.index) : "";
   const dup = isDuplicateCode(product.colours, d.index, d.code);
-  // Another product of this phone already has the code: said at once, never blocking.
-  const elsewhere = otherHolderOf(store.read().items, product.id, d.code);
+  // Another product of the list already has the code: asked at once, never blocking. "Go on here" quiets it for that code.
+  const [stay, setStay] = useState("");
+  const holder = d.code.trim() !== stay ? otherHolderOf(store.read().items, product.id, d.code) : null;
   const storedPreview = usePhotoUrl(d.swatch || "", "full");
   const chipImage = previewUrl || (d.swatch ? storedPreview : "");
   const showPhotoView = view === "photo" && !!sampler;
@@ -385,10 +399,29 @@ export function ColourStudio({ product, index, onClose, onOpenIndex }: { product
               {t("st.dup")}
             </p>
           )}
-          {elsewhere !== null && (
-            <p className="ci-warn" role="status">
-              {t("st.dupOther", { name: elsewhere || t("card.unnamed") })}
-            </p>
+          {holder && (
+            <div className="ci-dup" role="status">
+              <h4>
+                <Icon name="warn" />
+                {t("dup.code", { code: ltr(d.code.trim()), name: holder.name.trim() || t("card.unnamed") })}
+              </h4>
+              <div className="ci-dupact">
+                <button
+                  type="button"
+                  className="ci-act ci-go"
+                  onClick={() => {
+                    const junk = discardedBlobs(original.current, d);
+                    if (junk.length) store.update((s) => trashBlobs(s, junk, Date.now()));
+                    onOpenProduct(holder.id);
+                  }}
+                >
+                  {t("dup.code.open")}
+                </button>
+                <button type="button" className="ci-act" onClick={() => setStay(d.code.trim())}>
+                  {t("dup.code.stay")}
+                </button>
+              </div>
+            </div>
           )}
           <p className="ci-hint">{t("st.code.ex")}</p>
 

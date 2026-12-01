@@ -114,7 +114,7 @@ const rnd = () => randomBytes(5).toString("hex");
 const tokenOf = (url: string) => url.split("/").pop()!;
 const api = (token: string, rest: string) => `http://localhost/api/public/catalog/${token}/${rest}`;
 
-type Card = { clientId: string; version: number; sentVersion: number | null; group: string; data: Record<string, unknown>; current?: string };
+type Card = { clientId: string; version: number; sentVersion: number | null; group: string; pending?: boolean; data: Record<string, unknown>; current?: string };
 
 async function givePin(token: string, pin: string, ip = freshIp()) {
   const response = await pinPost(
@@ -377,7 +377,8 @@ describe.skipIf(!databaseUrl)("The catalog link's shared list on PostgreSQL", ()
       expect(await cardOf("flow01")).toMatchObject({ group: "approved", version: 2, sentVersion: 1 });
       const again = await send([{ clientId: "flow01", name: "Product flow01", photos: [ref], price: "900" }], { flow01: 2 });
       expect(again.results[0].status).toBe("revision");
-      expect(await cardOf("flow01")).toMatchObject({ group: "waiting", version: 2, sentVersion: 2 });
+      // It stays one of the brand's products: its edit is what waits.
+      expect(await cardOf("flow01")).toMatchObject({ group: "approved", pending: true, version: 2, sentVersion: 2 });
       // The approved card was not touched.
       expect((await state.db.product.findUniqueOrThrow({ where: { id: draft.id } })).price).toBeNull();
     });
@@ -407,7 +408,7 @@ describe.skipIf(!databaseUrl)("The catalog link's shared list on PostgreSQL", ()
       expect(await cardOf(clientId)).toMatchObject({ group: "approved", version: 1, sentVersion: null });
       const sent = await send([{ clientId, name: "بديل الزجاج", price: "4000", photos: [old, added] }], { [clientId]: 1 });
       expect(sent.results[0].status).toBe("revision");
-      expect(await cardOf(clientId)).toMatchObject({ group: "waiting", sentVersion: 1 });
+      expect(await cardOf(clientId)).toMatchObject({ group: "approved", pending: true, sentVersion: 1 });
 
       // The product itself is as it was: one photo, still live.
       expect(await state.db.product.findUniqueOrThrow({ where: { id: made.product.id } })).toMatchObject({ status: "ACTIVE", price: "4000" });
@@ -420,6 +421,7 @@ describe.skipIf(!databaseUrl)("The catalog link's shared list on PostgreSQL", ()
       // Its own photo is not there twice: only the new one came.
       expect(await state.db.productImage.count({ where: { productId: made.product.id } })).toBe(2);
       expect(await cardOf(clientId)).toMatchObject({ group: "approved" });
+      expect((await cardOf(clientId))?.pending).toBeUndefined();
     });
   });
 

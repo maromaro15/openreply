@@ -24,6 +24,20 @@ export function normalizeCode(value: string): string {
     .replace(/[\s\-_./#:‐-―]+/g, "");
 }
 
+/** Lower case, without accents, Arabic diacritics or tatweel, one spelling for alef, taa marbuta and alef maqsura. */
+export function foldText(text: string): string {
+  return text
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/[\p{M}\p{Cf}ـ]/gu, "")
+    .replace(/[ٱأإآ]/g, "ا")
+    .replace(/ة/g, "ه")
+    .replace(/[ىی]/g, "ي");
+}
+
+/** A product name as two people would write the same one: folded, its punctuation and spaces as one space. */
+export const nameKey = (name: string): string => foldText(name).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
 /** The key stored next to a code, or null for an empty one. */
 export function codeKeyOf(value: string | null | undefined): string | null {
   if (!value) return null;

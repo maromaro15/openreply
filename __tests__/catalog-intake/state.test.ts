@@ -131,7 +131,7 @@ describe("the same colour code in two products", () => {
     expect(sharedColourCodes([items[0], items[2]])).toEqual([]);
   });
   it("names the other product while a colour is typed, never the product itself", () => {
-    expect(otherHolderOf(items, "b", "٨٨٠١")).toBe("ورق الجدران");
+    expect(otherHolderOf(items, "b", "٨٨٠١")?.name).toBe("ورق الجدران");
     expect(otherHolderOf(items, "a", "8805")).toBeNull();
     expect(otherHolderOf(items, "c", " ")).toBeNull();
   });

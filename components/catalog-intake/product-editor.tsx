@@ -3,8 +3,9 @@
 import { useState } from "react";
 import { completeness, hasEssential, missingEssentials, type Essential } from "@/lib/catalog/intake/client/completeness";
 import { settleField } from "@/lib/catalog/intake/client/shared";
-import { duplicateProduct, isUnsaved, removeProduct, restoreProduct, trashBlobs, updateProduct } from "@/lib/catalog/intake/client/state";
+import { blankProduct, cardOf, duplicateProduct, isUnsaved, removeProduct, restoreProduct, trashBlobs, updateProduct } from "@/lib/catalog/intake/client/state";
 import type { CardData, Dim, PhoneProduct } from "@/lib/catalog/intake/client/types";
+import { nameKey } from "@/lib/catalog/codes";
 import { INTAKE_LIMITS, PRICE_UNITS, sizeAsked } from "@/lib/catalog/intake/schema";
 import { ColoursField } from "./colours-field";
 import { ExtraSections } from "./extra-sections";
@@ -12,7 +13,8 @@ import { DimField, FieldCard, Hint, Label, NumberField, SelectField, Seg, TextFi
 import { useForm } from "./form-context";
 import type { MessageKey, OptionField } from "./i18n";
 import { Icon } from "./icons";
-import { PhotoGrid } from "./photos";
+import { PhotoGrid, PhotoThumb } from "./photos";
+import { metaLine, StatusTag } from "./product-list";
 import { Sheet } from "./sheet";
 
 const mark = (p: PhoneProduct, ...keys: Essential[]): Mark => (keys.every((k) => hasEssential(p, k)) ? "done" : "missing");
@@ -43,6 +45,10 @@ const FIELD: Partial<Record<keyof CardData, { label: MessageKey; options?: Optio
   privateNote: { label: "f.private" },
 };
 
+// "No, another product": the pairs the person said are two products, so the question is not asked again.
+// ponytail: kept until the page is reloaded; a mark on the card if asking once more after a reload annoys.
+const notTwins = new Set<string>();
+
 /** The full-screen sheet for one product: the essentials first, then the optional sections. */
 export function ProductEditor({
   product,
@@ -66,7 +72,20 @@ export function ProductEditor({
   const held = shared.mode === "on" && sync && sync.group !== "draft" ? sync.group : null;
   // What can go from such a card: the changes nobody sent yet.
   const canDiscard = held === "approved" && !!sync && (isUnsaved(p) || (sync.v > 0 && sync.sentV === null));
-  const twin = p.name.trim() ? store.state?.items.find((x) => x.id !== p.id && x.name.trim().toLowerCase() === p.name.trim().toLowerCase()) : undefined;
+  // The same name as another product of the list, however it is spelt ("ة" or "ه", a space more): said before the person goes on.
+  const key = nameKey(p.name);
+  const [, redraw] = useState(0);
+  const found = key ? store.state?.items.find((x) => x.id !== p.id && nameKey(x.name) === key) : undefined;
+  const twin = found && !notTwins.has(`${p.id}|${found.id}`) ? found : undefined;
+  /** "Yes, edit the one that is there": this card goes when it holds nothing but the name. */
+  const openTwin = async (id: string) => {
+    const empty = !held && JSON.stringify(cardOf({ ...p, name: "" })) === JSON.stringify(cardOf(blankProduct(p.id, p.ac)));
+    if (empty) {
+      if (shared.mode === "on" && sync && sync.v > 0) await shared.remove(p.id);
+      store.update((s) => removeProduct(s, p.id, Date.now()));
+    }
+    onOpen(id);
+  };
   const settle = (field: keyof CardData, take: "mine" | "theirs") =>
     store.update((s) => ({ ...s, items: s.items.map((x) => (x.id === p.id ? settleField(x, field, take) : x)) }));
   /** A value as the form shows it: a choice by its label, a size with its unit. */
@@ -217,12 +236,37 @@ export function ProductEditor({
               <TextField id="ci-name" value={p.name} onChange={(v) => set({ name: v })} maxLength={200} describedBy="ci-name-h" />
               <Hint id="ci-name-h">{t("f.name.ph")}</Hint>
               {twin && (
-                <p className="ci-twin" role="status">
-                  {t("ed.sameName")}
-                  <button type="button" className="ci-btn ci-sm" onClick={() => onOpen(twin.id)}>
-                    {t("ed.sameName.open")}
-                  </button>
-                </p>
+                <div className="ci-dup" role="alert">
+                  <h4>
+                    <Icon name="warn" />
+                    {t("dup.title")}
+                  </h4>
+                  <div className="ci-dupcard">
+                    <span className="ci-thumb">{twin.photos[0] ? <PhotoThumb id={twin.photos[0]} alt="" /> : <Icon name="camera" />}</span>
+                    <span className="ci-cbody">
+                      <span className="ci-cname">{twin.name.trim()}</span>
+                      {shared.mode === "on" && <StatusTag group={twin.sync?.group ?? "draft"} />}
+                      <span className="ci-cmeta">{metaLine(twin, t, opt)}</span>
+                    </span>
+                  </div>
+                  <b>{t("dup.ask")}</b>
+                  <div className="ci-dupact">
+                    <button type="button" className="ci-act ci-go" onClick={() => void openTwin(twin.id)}>
+                      <Icon name="pen" />
+                      {t("dup.yes")}
+                    </button>
+                    <button
+                      type="button"
+                      className="ci-act"
+                      onClick={() => {
+                        notTwins.add(`${p.id}|${twin.id}`);
+                        redraw((n) => n + 1);
+                      }}
+                    >
+                      {t("dup.no")}
+                    </button>
+                  </div>
+                </div>
               )}
             </FieldCard>
 

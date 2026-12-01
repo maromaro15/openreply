@@ -71,7 +71,7 @@
 .ci-sechead { display: flex; align-items: center; justify-content: space-between; margin-block-end: 10px; }
 .ci-sechead h2 { font-size: 18px; font-weight: 700; }
 .ci-count { background: var(--ci-soft); border-radius: 999px; padding: 0 10px; font-weight: 700; font-size: 13px; }
-.ci-search { position: relative; display: block; margin-block-end: 10px; }
+.ci-search { position: relative; display: block; margin-block-end: 10px; border-radius: 12px; }
 .ci-search .ci-i { position: absolute; inset-block-start: 13px; inset-inline-start: 12px; color: var(--ci-mute); pointer-events: none; }
 .ci-search input { padding-inline-start: 38px; }
 .ci-tabs { display: flex; gap: 2px; background: var(--ci-card); border: 1px solid var(--ci-line); border-radius: 999px; padding: 4px; margin-block-end: 12px; overflow-x: auto; }
@@ -261,15 +261,57 @@
 .ci-ph-gone span { font-size: 20px; font-weight: 700; }
 .ci-thumb .ci-ph-gone small { display: none; }
 
-/* The shared list: the code screen, the three parts of the list, and the editor's notes. */
+/* The shared list: the code screen and the editor's notes. */
 .ci-pin { margin-block-start: 24px; gap: 12px; text-align: center; }
 .ci-pin h1 { font-size: 20px; font-weight: 700; }
 .ci-pin-in { text-align: center; font-family: var(--ci-mono); font-size: 24px; letter-spacing: 0.35em; }
 .ci-pin-e { color: var(--ci-bad); font-weight: 600; }
-.ci-grp { margin-block-end: 18px; display: flex; flex-direction: column; gap: 8px; }
-.ci-grph { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 700; }
 .ci-cur p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ci-clash { background: #fff0c2; color: #5a3900; border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
 .ci-clash div { display: flex; flex-wrap: wrap; gap: 8px; }
 .ci-clash .ci-btn { color: var(--ci-ink); }
-.ci-twin { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--ci-miss); font-weight: 600; }
+
+/* The shared list's three parts. Each has its colour, worn by its tab, its cards' tag and their side bar. */
+.ci [data-g="approved"] { --tone: #126e34; --tint: #e3f3dc; }
+.ci [data-g="waiting"] { --tone: #934b00; --tint: #ffefc0; }
+.ci [data-g="draft"] { --tone: #4f4a44; --tint: #ebe6df; }
+.ci-sechead .ci-new { min-block-size: 44px; padding-inline: 12px 16px; border: 0; border-radius: 999px; background: var(--ci-ink); color: #fff; font-weight: 700; font-size: 14px; display: inline-flex; align-items: center; gap: 6px; }
+.ci-sechead .ci-new .ci-i { inline-size: 18px; block-size: 18px; }
+.ci-secs { position: sticky; inset-block-start: 0; z-index: 6; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-inline: -16px; padding: 8px 16px 10px; background: var(--ci-bg); }
+.ci-sec { min-block-size: 62px; border: 1.5px solid var(--ci-line); background: var(--ci-card); border-radius: 16px; padding: 6px 10px 8px; display: flex; flex-direction: column; text-align: start; min-inline-size: 0; }
+.ci-sec b { font-size: 21px; line-height: 1.3; display: inline-flex; align-items: center; gap: 7px; }
+.ci-sec b::before { content: ""; inline-size: 9px; block-size: 9px; border-radius: 50%; background: var(--tone); }
+.ci-sec span { font-size: 12px; font-weight: 600; color: var(--ci-mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ci-sec[aria-pressed="true"] { background: var(--tint); border-color: var(--tone); box-shadow: 0 3px 0 var(--tone); }
+.ci-sec[aria-pressed="true"] span { color: var(--tone); font-weight: 700; }
+.ci-secnote { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--ci-mute); font-size: 13px; margin-block: 2px 10px; min-block-size: 44px; }
+.ci-link { border: 0; background: transparent; color: var(--ci-ink); font-weight: 700; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; min-block-size: 44px; padding-inline: 4px; white-space: nowrap; }
+
+/* One product of the shared list: the card opens it, its one button sends it or edits it. */
+.ci-pc { position: relative; display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; background: var(--ci-card); border: 1.5px solid var(--ci-line); border-radius: 18px; padding: 12px; padding-inline-start: 18px; box-shadow: var(--ci-sh2); }
+.ci-pc::before { content: ""; position: absolute; inset-block: 14px; inset-inline-start: 7px; inline-size: 4px; border-radius: 4px; background: var(--tone); }
+.ci-pc[data-g="draft"] { border-style: dashed; border-color: var(--ci-line2); box-shadow: none; }
+.ci-pcmain { display: grid; grid-template-columns: 60px 1fr; gap: 12px; align-items: center; text-align: start; border: 0; background: transparent; padding: 0; min-inline-size: 0; }
+.ci-pc .ci-thumb { inline-size: 60px; block-size: 60px; border-radius: 14px; }
+.ci-pc .ci-cname { font-size: 15.5px; line-height: 1.35; }
+.ci-tagst { display: inline-flex; align-items: center; gap: 5px; align-self: flex-start; font-size: 12px; font-weight: 700; line-height: 22px; padding-inline: 7px 10px; border-radius: 999px; background: var(--tint); color: var(--tone); white-space: nowrap; }
+.ci-tagst .ci-i { inline-size: 13px; block-size: 13px; stroke-width: 2.6; }
+.ci-act { min-block-size: 44px; min-inline-size: 74px; padding-inline: 12px; border-radius: 12px; border: 1.5px solid var(--ci-line2); background: var(--ci-card); font-weight: 700; font-size: 14.5px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.ci-act .ci-i { inline-size: 16px; block-size: 16px; }
+.ci-act.ci-go { background: var(--ci-acc); border-color: var(--ci-acc); color: var(--ci-on-acc); }
+/* choosing several to send together */
+.ci-pick { inline-size: 32px; block-size: 32px; border-radius: 50%; border: 2px solid var(--ci-line2); background: var(--ci-card); display: grid; place-items: center; color: transparent; margin-inline: 6px; }
+.ci-pick .ci-i { inline-size: 18px; block-size: 18px; stroke-width: 3; }
+.ci-pc[data-picked] { border-style: solid; border-color: var(--ci-acc); background: var(--ci-tint); }
+.ci-pc[data-picked] .ci-pick { background: var(--ci-acc); border-color: var(--ci-acc); color: var(--ci-on-acc); }
+.ci-pc[data-off] { opacity: 0.55; }
+.ci-pc[data-off] .ci-pick { visibility: hidden; }
+.ci-dock .ci-cta { flex-direction: row; gap: 10px; }
+
+/* "This product is already here": the same name, or a colour code another product holds. */
+.ci-dup { background: #fff6da; border: 1.5px solid #e6c15c; border-radius: 16px; padding: 12px; display: flex; flex-direction: column; gap: 10px; color: #5a3900; }
+.ci-dup h4 { margin: 0; font-size: 15.5px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+.ci-dupcard { display: grid; grid-template-columns: 52px 1fr; gap: 10px; align-items: center; background: #fff; color: var(--ci-ink); border-radius: 12px; padding: 8px; }
+.ci-dupcard .ci-thumb { inline-size: 52px; block-size: 52px; }
+.ci-dupact { display: grid; grid-template-columns: 1.35fr 1fr; gap: 8px; }
+.ci-dupact .ci-act { min-block-size: 48px; color: var(--ci-ink); }

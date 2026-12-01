@@ -1,5 +1,5 @@
 import { sizeAsked } from "../schema";
-import { blobIdsOf } from "./state";
+import { blobIdsOf, needsSending } from "./state";
 import type { PhoneProduct } from "./types";
 
 /** The essentials the completeness ring counts (advisory, as in the old form); the size ones follow the price unit. */
@@ -75,6 +75,11 @@ export function splitReady(items: PhoneProduct[], missing?: ReadonlySet<string>)
     else ready.push(p);
   }
   return { ready, held };
+}
+
+/** What a send takes: ready, changed since the last send, and one of the chosen ones when some are chosen. */
+export function toSend(items: PhoneProduct[], missing?: ReadonlySet<string>, only?: ReadonlySet<string>): PhoneProduct[] {
+  return splitReady(items, missing).ready.filter((p) => needsSending(p) && (!only?.size || only.has(p.id)));
 }
 
 /** How many held-back products there are for each reason, for the line on the send card. */

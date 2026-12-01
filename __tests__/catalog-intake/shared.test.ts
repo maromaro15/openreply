@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { nameKey } from "@/lib/catalog/codes";
+import { toSend } from "@/lib/catalog/intake/client/completeness";
 import type { Env } from "@/lib/catalog/intake/client/request";
 import { adoptCard, applyList, fromWire, mergeCards, settleField, toWire } from "@/lib/catalog/intake/client/shared";
 import { addProduct, blankProduct, cardOf, emptyState, isUnsaved, needsSending, readState, updateProduct } from "@/lib/catalog/intake/client/state";
@@ -113,6 +115,36 @@ describe("reading the list", () => {
     const back = readState(JSON.parse(JSON.stringify(edited)));
     expect(back.items[0].sync).toMatchObject({ v: 2, base: { price: "6000" } });
     expect(back.items[0].price).toBe("6200");
+  });
+});
+
+describe("the list's three parts", () => {
+  it("keeps a product of the brand in its part while its edit waits, through the phone's storage", () => {
+    const live = shared("aaaaaa", 2, {}, { group: "approved", sentVersion: 2, pending: true });
+    const s = applyList(emptyState(), [live, shared("bbbbbb", 1, {}, { group: "waiting", sentVersion: 1 })], 0);
+    expect(s.items.map((p) => [p.sync?.group, p.sync?.pending])).toEqual([["approved", true], ["waiting", undefined]]);
+    expect(readState(JSON.parse(JSON.stringify(s))).items[0].sync).toMatchObject({ group: "approved", pending: true });
+    // The review is over: the mark goes with the next read.
+    expect(applyList(s, [{ ...live, pending: undefined }, shared("bbbbbb", 1, {}, { group: "waiting", sentVersion: 1 })], 0).items[0].sync?.pending).toBeUndefined();
+  });
+
+  it("sends everything that is ready and changed, or only the chosen ones of those", () => {
+    const ready = { ...blankProduct("aaaaaa", 1), name: "A", photos: [pid("a")] };
+    const other = { ...blankProduct("bbbbbb", 2), name: "B", photos: [pid("b")] };
+    const noPhoto = { ...blankProduct("cccccc", 3), name: "C" };
+    const items = [ready, other, noPhoto];
+    expect(toSend(items).map((p) => p.id)).toEqual(["aaaaaa", "bbbbbb"]);
+    expect(toSend(items, undefined, new Set(["bbbbbb", "cccccc"])).map((p) => p.id)).toEqual(["bbbbbb"]);
+    // Nothing chosen is "everything": the callers decide what an empty choice means.
+    expect(toSend(items, undefined, new Set())).toHaveLength(2);
+  });
+
+  it("reads two spellings of one name as the same product", () => {
+    expect(nameKey(" بديل  ورق الجدران ")).toBe(nameKey("بديل ورق الجدرانْ"));
+    expect(nameKey("ألواح PVC - 3D")).toBe(nameKey("الواح pvc 3d"));
+    expect(nameKey("ستارة")).toBe(nameKey("ستاره"));
+    expect(nameKey("بديل الرخام")).not.toBe(nameKey("بديل الخشب"));
+    expect(nameKey(" - ")).toBe("");
   });
 });
 

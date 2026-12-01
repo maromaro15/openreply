@@ -31,11 +31,10 @@ export function isDuplicateCode(colours: PhoneColour[], index: number, code: str
 }
 
 /** The name ("" when it has none) of another product of the list that already holds this colour code, or null. */
-export function otherHolderOf(items: Pick<PhoneProduct, "id" | "name" | "colours">[], productId: string, code: string): string | null {
+export function otherHolderOf<P extends Pick<PhoneProduct, "id" | "name" | "colours">>(items: P[], productId: string, code: string): P | null {
   const key = normalizeCode(code);
   if (!key) return null;
-  const holder = items.find((p) => p.id !== productId && p.colours.some((c) => normalizeCode(c.code) === key));
-  return holder ? holder.name.trim() : null;
+  return items.find((p) => p.id !== productId && p.colours.some((c) => normalizeCode(c.code) === key)) ?? null;
 }
 
 /**

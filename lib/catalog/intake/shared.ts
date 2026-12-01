@@ -159,7 +159,9 @@ export async function listShared(link: { linkId: string; workspaceId: string }):
     const clientId = own && CLIENT_ID.test(own) ? own : (cardOfProduct.get(product.id) ?? cardIdOfProduct(product.id));
     (product.status === "DRAFT" ? waiting : live).set(clientId, product);
   }
-  const groupOf = (clientId: string): CardGroup => (waiting.has(clientId) ? "waiting" : live.has(clientId) ? "approved" : "draft");
+  // A live product is the brand's whatever waits on it: its edit under review is said beside it.
+  const groupOf = (clientId: string): CardGroup => (live.has(clientId) ? "approved" : waiting.has(clientId) ? "waiting" : "draft");
+  const pendingOf = (clientId: string) => (live.has(clientId) && waiting.has(clientId) ? { pending: true } : {});
 
   const list: SharedCard[] = [];
   const saved = new Set<string>();
@@ -175,6 +177,7 @@ export async function listShared(link: { linkId: string; workspaceId: string }):
       // Its product is gone (the reviewer refused it): it is a draft to send again.
       sentVersion: group === "draft" ? null : card.sentVersion,
       group,
+      ...pendingOf(card.clientId),
       data,
       ...(product ? { current: cardFromProduct(card.clientId, product).current } : {}),
     });
@@ -182,7 +185,7 @@ export async function listShared(link: { linkId: string; workspaceId: string }):
   for (const [clientId, product] of [...waiting, ...live]) {
     if (saved.has(clientId)) continue;
     saved.add(clientId);
-    list.push({ clientId, version: 0, sentVersion: null, group: groupOf(clientId), ...cardFromProduct(clientId, product) });
+    list.push({ clientId, version: 0, sentVersion: null, group: groupOf(clientId), ...pendingOf(clientId), ...cardFromProduct(clientId, product) });
   }
   return list;
 }

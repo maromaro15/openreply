@@ -114,10 +114,11 @@ export function mergeCards(base: CardData | undefined, mine: CardData, theirs: C
   return { merged: out as CardData, kept: kept as Partial<CardData> };
 }
 
-const metaOf = (card: Pick<SharedCard, "version" | "sentVersion" | "group" | "current">): SyncMark => ({
+const metaOf = (card: Pick<SharedCard, "version" | "sentVersion" | "group" | "pending" | "current">): SyncMark => ({
   v: card.version,
   sentV: card.sentVersion,
   group: card.group,
+  pending: card.pending || undefined,
   current: card.current,
 });
 
@@ -169,7 +170,7 @@ export function applyList(s: PhoneState, cards: SharedCard[], now: number): Phon
 
 /** After the server took this phone's card as version `version`. `saved` is what was sent: typing may have gone on since. */
 export function markSaved(p: PhoneProduct, saved: CardData, version: number, uploaded: Record<string, string>): PhoneProduct {
-  const sync: SyncMark = { v: version, sentV: p.sync?.sentV ?? null, group: p.sync?.group ?? "draft", current: p.sync?.current, mine: p.sync?.mine };
+  const sync: SyncMark = { v: version, sentV: p.sync?.sentV ?? null, group: p.sync?.group ?? "draft", pending: p.sync?.pending, current: p.sync?.current, mine: p.sync?.mine };
   const now = toWire(p, uploaded);
   return { ...p, sync: now && same(now, saved) ? sync : { ...sync, base: fromWire(saved, uploaded) } };
 }

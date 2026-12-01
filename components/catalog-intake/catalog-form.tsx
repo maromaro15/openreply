@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { completeness, openQuestions } from "@/lib/catalog/intake/client/completeness";
+import { completeness, openQuestions, toSend } from "@/lib/catalog/intake/client/completeness";
 import { randomId } from "@/lib/catalog/intake/client/ids";
 import { addProduct, isUnsaved } from "@/lib/catalog/intake/client/state";
 import "./intake.css";
@@ -15,6 +15,7 @@ import { SendCard } from "./send-card";
 import { Toast } from "./toast";
 import { TopBar } from "./top-bar";
 import { useCatalogStore } from "./use-catalog-store";
+import { useSend } from "./use-send";
 import { useShared } from "./use-shared";
 
 function Form() {
@@ -24,6 +25,10 @@ function Form() {
   const state = store.state;
   const edScroll = useRef(0);
   const [sendVisible, setSendVisible] = useState(false);
+  // One send for the whole page: the list's own buttons start it, the send card shows it.
+  const send = useSend();
+  // The products chosen on the list to go together; null while nobody is choosing: a send takes everything that is ready.
+  const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
   const loaded = state !== null;
 
   // The sticky "send" button hides while the send card itself is on screen, so it never covers it.
@@ -33,7 +38,8 @@ function Form() {
     const io = new IntersectionObserver(([e]) => setSendVisible(e.isIntersecting));
     io.observe(el);
     return () => io.disconnect();
-  }, [loaded]);
+    // The send card is not there while the code is asked or the list is read: look again when that ends.
+  }, [loaded, shared.mode]);
 
   // Said once: the products this phone held are on the shared list now.
   const imported = shared.imported;
@@ -84,6 +90,13 @@ function Form() {
   // The server did not take something: said plainly, with what is still only on this phone.
   const unsaved = shared.mode === "on" && shared.trouble ? items.filter(isUnsaved).length : 0;
   const reduce = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const toSendCard = () => document.getElementById("ci-send")?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+  /** One product alone, from its own button: the send card shows how it goes. */
+  const sendOne = (id: string) => {
+    toSendCard();
+    void send.start([id]);
+  };
+  const ready = shared.mode !== "on" || picked?.size === 0 ? 0 : toSend(items, store.missing, picked ?? undefined).length;
 
   return (
     <div className="ci" dir={dir} lang={lang}>
@@ -103,13 +116,13 @@ function Form() {
         )}
         <Hero items={items} onOpen={setEditId} />
         <main className="ci-main">
-          <ProductList items={items} onOpen={setEditId} onAdd={add} />
-          <SendCard items={items} />
+          <ProductList items={items} onOpen={setEditId} onAdd={add} onSend={sendOne} picked={picked} onPick={setPicked} />
+          <SendCard items={items} send={send} picked={picked} onSent={() => setPicked(null)} />
         </main>
         {items.length > 0 && !sendVisible && (
           <div className="ci-dock">
-            <button type="button" className="ci-cta" onClick={() => document.getElementById("ci-send")?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" })}>
-              {t("send.dock")}
+            <button type="button" className="ci-cta" onClick={toSendCard}>
+              {ready ? t(picked ? "send.buttonPicked" : "send.buttonAll", { n: ready }) : t("send.dock")}
             </button>
           </div>
         )}
@@ -122,7 +135,10 @@ function Form() {
             }} />
         </div>
       )}
-      {editing && studio && <ColourStudio key={studio.key} product={editing} index={studio.index} onClose={() => {
+      {editing && studio && <ColourStudio key={studio.key} product={editing} index={studio.index} onOpenProduct={(id) => {
+          setStudio(null);
+          setEditId(id);
+        }} onClose={() => {
           setStudio(null);
           // The editor stays where it was, whatever the studio changed (a new tile, focus moving back).
           const put = () => { const sb = document.querySelector(".ci-ed .ci-sb"); if (sb) sb.scrollTop = edScroll.current; };
