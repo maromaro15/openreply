@@ -14,7 +14,7 @@ import { Prisma } from "@/app/generated/prisma/client";
 import { prisma } from "@/lib/db/client";
 import { blankProduct, blobIdsOf, readProduct } from "./client/state";
 import type { CardData, CardGroup, PhoneProduct, SharedCard } from "./client/types";
-import { LABELS } from "./map";
+import { cardDescription, FACT_COLUMNS, LABELS } from "@/lib/catalog/facts";
 import { INTAKE_LIMITS, photoRefSchema } from "./schema";
 
 /** Cards a brand can hold: far above any real catalog, far below what would hurt. */
@@ -63,6 +63,7 @@ const productSelect = {
   category: true,
   landingUrl: true,
   description: true,
+  ...FACT_COLUMNS,
   howToUse: true,
   strengths: true,
   comparisons: true,
@@ -118,7 +119,7 @@ function cardFromProduct(clientId: string, product: ProductRow): { data: CardDat
   };
   const current = [
     price && !data.price ? `السعر: ${price}` : "",
-    product.description ?? "",
+    cardDescription({ ...product, colours: product.variants }, { wholesale: true }) ?? "",
     product.strengths.length ? `المزايا: ${product.strengths.join("، ")}` : "",
     product.howToUse ?? "",
     product.comparisons ?? "",

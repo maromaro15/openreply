@@ -4,11 +4,11 @@
  * The description's fact lines, their Arabic words and their order live in
  * lib/catalog/facts.ts, which also reads them back.
  */
-import { clip, describe, factLines, label, LABELS, RESISTANCE, type ProductFacts } from "@/lib/catalog/facts";
+import { asciiDigits, clip, label, LABELS, parsePrice, RESISTANCE, type ProductFacts } from "@/lib/catalog/facts";
 import { isWebLink, MAX_STRENGTHS } from "@/lib/catalog/products";
 import { sizeAsked, type IntakeProduct } from "./schema";
 
-export { LABELS };
+export { LABELS, parsePrice };
 
 /** Under the column's 3000 once the code-clash line is added. */
 const MAX_NOTE = 2200;
@@ -40,12 +40,14 @@ export type MappedProduct = {
   price: string | null;
   available: boolean;
   landingUrl: string | null;
+  /** The shop owner's free text. The facts' lines are written from `facts` when the card is read (lib/catalog/facts.ts). */
   description: string | null;
+  facts: ProductFacts;
   howToUse: string | null;
   strengths: string[];
   comparisons: string | null;
   suitableFor: string | null;
-  /** The form's category, as the description's "الفئة:" line words it. */
+  /** The form's category, in Arabic: the card's own column. */
   category: string | null;
   objections: { question: string; answer: string }[];
   attributes: Record<string, string>;
@@ -57,38 +59,6 @@ export type MappedProduct = {
 };
 
 const oneLine = (text: string) => text.replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, " ").trim();
-
-function asciiDigits(text: string): string {
-  return text
-    .replace(/[\u0660-\u0669]/g, (digit) => String(digit.charCodeAt(0) - 0x660))
-    .replace(/[\u06f0-\u06f9]/g, (digit) => String(digit.charCodeAt(0) - 0x6f0));
-}
-
-/**
- * The price as a plain number in text, or null. Digits may be Arabic-Indic or
- * Persian; "٫" is the decimal point; "٬" and spaces separate thousands. A lone
- * "," or "." with exactly three digits after it is a thousands separator
- * ("1,200"), with both kinds the last one is the decimal point ("1.200,50"),
- * otherwise it is the decimal point ("3,5"). Not positive: no price.
- */
-export function parsePrice(value: string | null | undefined): string | null {
-  if (!value) return null;
-  let text = asciiDigits(value).replace(/\u066b/g, ".").replace(/[\u066c\s\u00a0\u2009\u202f]/g, "");
-  text = text.replace(/[^\d.,]/g, "");
-  const lastDot = text.lastIndexOf(".");
-  const lastComma = text.lastIndexOf(",");
-  if (lastDot >= 0 && lastComma >= 0) {
-    const [decimal, thousands] = lastDot > lastComma ? [".", ","] : [",", "."];
-    text = text.split(thousands).join("").replace(decimal, ".");
-  } else if (lastDot >= 0 || lastComma >= 0) {
-    const mark = lastDot >= 0 ? "." : ",";
-    const parts = text.split(mark);
-    const grouped = parts.length > 2 || parts[parts.length - 1].length === 3;
-    text = grouped ? parts.join("") : text.replace(mark, ".");
-  }
-  const number = Number.parseFloat(text);
-  return Number.isFinite(number) && number > 0 ? String(number) : null;
-}
 
 type Dim = { value: string; unit: string };
 
@@ -127,7 +97,8 @@ export function factsOf(product: IntakeProduct): ProductFacts {
     qtyPerUnit: product.qtyPerUnit || null,
     wholesalePrice: parsePrice(product.wholesalePrice),
     wholesaleMin: product.wholesaleMin || null,
-    availability: product.availability ?? null,
+    // Unanswered is in stock, as `available` reads it: a card the form saved always holds a fact, so its lines are always written.
+    availability: product.availability ?? "in_stock",
     water: product.water ?? null,
     heat: product.heat ?? null,
     warranty: product.warranty ?? null,
@@ -169,7 +140,8 @@ export function mapIntakeProduct(product: IntakeProduct, context: MapContext = {
     price,
     available: product.availability !== "out_of_stock",
     landingUrl: landing && isWebLink(landing) ? landing : null,
-    description: describe(factLines(factsOf(product), price, category), product.colours, product.singleColour, product.description),
+    description: product.description?.replace(/\r\n?/g, "\n").trim() || null,
+    facts: factsOf(product),
     howToUse: product.install.length ? `التركيب: ${product.install.map((id) => label(LABELS.install, id)).join(SEP)}` : null,
     strengths: strengthsOf(product),
     comparisons: product.comparison?.trim() || null,

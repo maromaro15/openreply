@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/db/client", () => ({ prisma: {} }));
 
+import { noFacts } from "../../lib/catalog/facts";
 import { mergeUpdate } from "../../lib/catalog/import/apply";
 import type { ImportColumns } from "../../lib/catalog/import/catalog";
 import { productInputSchema, type ProductDetail } from "../../lib/catalog/products";
@@ -23,6 +24,7 @@ const existing = (overrides: Partial<ProductDetail>): ProductDetail => ({
   available: true,
   landingUrl: null,
   description: null,
+  facts: noFacts(),
   howToUse: null,
   attributes: {},
   strengths: [],

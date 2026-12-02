@@ -6,6 +6,7 @@
 import type { Prisma } from "@/app/generated/prisma/client";
 import { prisma } from "@/lib/db/client";
 import { activeSavedAnswers, answersFor, brandAnswers, productCategory } from "@/lib/questions/saved";
+import { cardDescription } from "./facts";
 import type { CatalogAttribute, CatalogProduct } from "./prompt";
 
 /** More than a brand can hold (MAX_PRODUCTS): the index has its own size cap. */
@@ -32,9 +33,10 @@ function objectionList(value: Prisma.JsonValue): { question: string; answer: str
 }
 
 /**
- * The wholesale price is the team's to give: the bot is not shown the lines
- * the catalog form writes for it (lib/catalog/intake/map.ts), so it can
- * neither quote it nor pass the guard with it.
+ * The wholesale price is the team's to give: its fields are never handed to
+ * the bot (`cardDescription` below). This is the net under that, for a card
+ * whose lines are still in its description, or typed there by hand: the bot
+ * can neither quote the price nor pass the guard with it.
  */
 export function withoutWholesale(description: string | null): string | null {
   if (!description) return description;
@@ -81,7 +83,8 @@ export async function loadCatalogForBot(workspaceId: string): Promise<{
       available: product.available,
       landingUrl: product.landingUrl,
       category: productCategory(product),
-      description: withoutWholesale(product.description),
+      // The facts' lines are written from their fields, as the catalog link used to write them into the description.
+      description: withoutWholesale(cardDescription({ ...product, colours: product.variants }, { wholesale: false })),
       howToUse: product.howToUse,
       attributes: attributeValues(product.attributes),
       strengths: product.strengths,

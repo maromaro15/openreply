@@ -83,6 +83,7 @@ import { saveTelegramBot, createRecipient } from "../../lib/alerts/settings";
 import { createAttribute } from "../../lib/catalog/attributes";
 import { approveDraft, readDraftNote } from "../../lib/catalog/drafts";
 import { loadCatalogForBot } from "../../lib/catalog/bot";
+import { cardDescription, noFacts } from "../../lib/catalog/facts";
 import { catalogAlertTargets, sendCatalogAlert } from "../../lib/catalog/intake/alert";
 import { enterUpload } from "../../lib/catalog/intake/image";
 import { updateProduct, productInputSchema } from "../../lib/catalog/products";
@@ -463,7 +464,19 @@ describe.skipIf(!databaseUrl)("The catalog link on PostgreSQL", () => {
       });
       expect(first.sourceRef).toMatch(/^catalog:[^:]+:aaaaaa$/);
       expect(first.attributes).toEqual({ [Object.keys(first.attributes as object)[0]]: "300-cm x 106-cm" });
-      expect(first.description).toContain("السعر: 3500 دج للمتر المربع");
+      // The facts are the card's own fields; the description keeps the shop owner's free text only (none here).
+      expect(first).toMatchObject({
+        description: null,
+        priceUnit: "sqm",
+        lengthValue: "3",
+        lengthUnit: "m",
+        widthValue: "106",
+        widthUnit: "cm",
+        availability: "in_stock",
+      });
+      expect(cardDescription({ ...first, colours: first.variants }, { wholesale: false })).toBe(
+        "السعر: 3500 دج للمتر المربع\nالمقاس: 3 متر × 106 سم\nالألوان (2): 88021 رمادي، 88022"
+      );
       expect(first.sourceNote).toContain("ملاحظة خاصة: من عند الجار");
       expect(first.sourceNote).toContain("أسئلة بلا جواب: واش يتغسل؟");
       // All five photos hang on the card; the first is the main one.
@@ -715,6 +728,22 @@ describe.skipIf(!databaseUrl)("The catalog link on PostgreSQL", () => {
       expect(await state.db.product.count({ where: { workspaceId: ids.brandA } })).toBe(1);
       expect(await state.db.productImage.count({ where: { workspaceId: ids.brandA } })).toBe(2);
       expect((await state.db.product.findUniqueOrThrow({ where: { id } })).updatedAt).toEqual(before.updatedAt);
+    });
+
+    it("saved before the facts were fields (its lines still in its description), the bot reads the same card and a resend still writes nothing", async () => {
+      const { payload, id } = await approvedCard({ priceUnit: "roll", material: "pvc", wholesalePrice: "80", description: "كلام حر" });
+      const moved = await state.db.product.findUniqueOrThrow({ where: { id }, include: { variants: true } });
+      expect(moved).toMatchObject({ priceUnit: "roll", material: "pvc", wholesalePrice: "80", description: "كلام حر" });
+      const botReads = async () => (await loadCatalogForBot(ids.brandA)).products[0].description;
+      const now = await botReads();
+      expect(now).toBe("السعر: 100 دج للرولو كامل\nالمادة: PVC\nالألوان (1): 1 Red\nكلام حر");
+      // The card as the link saved it before: everything in the description, the wholesale line too, and no field.
+      const old = cardDescription({ ...moved, colours: moved.variants }, { wholesale: true });
+      expect(old).toContain("سعر الجملة: 80 دج");
+      await state.db.product.update({ where: { id }, data: { ...noFacts(), description: old } });
+      expect(await botReads()).toBe(now);
+      expect((await send(tokens.A, [payload])).body.results[0].status).toBe("unchanged");
+      expect(await state.db.product.count({ where: { workspaceId: ids.brandA } })).toBe(1);
     });
 
     it("changed, becomes a second draft ('revision'); the live card keeps every field and photo, and its code is not taken", async () => {

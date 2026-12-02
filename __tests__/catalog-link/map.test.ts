@@ -6,7 +6,8 @@
 import { describe, expect, it } from "vitest";
 import { draftNote, readDraftNote } from "../../lib/catalog/drafts";
 import { productInputSchema } from "../../lib/catalog/products";
-import { dimsCm, mapIntakeProduct, parsePrice } from "../../lib/catalog/intake/map";
+import { cardDescription } from "../../lib/catalog/facts";
+import { dimsCm, mapIntakeProduct, parsePrice, type MappedProduct } from "../../lib/catalog/intake/map";
 import { intakeProductSchema, type IntakeProductInput } from "../../lib/catalog/intake/schema";
 
 const PHOTO = "A".repeat(32);
@@ -15,6 +16,9 @@ const PHOTO_C = "C".repeat(32);
 
 const product = (fields: Partial<IntakeProductInput> = {}) =>
   intakeProductSchema.parse({ clientId: "abc123", name: "Lambris", photos: [PHOTO], ...fields });
+
+/** The card as it reads: the facts' lines, written from its fields, then the free text. The description used to hold all of it. */
+const said = (mapped: MappedProduct) => cardDescription({ ...mapped.facts, ...mapped }, { wholesale: true });
 
 describe("parsePrice", () => {
   it.each([
@@ -82,7 +86,7 @@ describe("mapIntakeProduct", () => {
         description: "ينفع للحيط",
       })
     );
-    expect(mapped.description!.split("\n")).toEqual([
+    expect(said(mapped)!.split("\n")).toEqual([
       "السعر: 3500 دج للمتر المربع",
       "التوفر: قليل",
       "الفئة: ديكور حيط",
@@ -105,12 +109,12 @@ describe("mapIntakeProduct", () => {
       product({ priceUnit: "carton", material: "bambou", category: "ستائر", look: ["كريستال"], sellBy: "طقم" })
     );
     expect(mapped.price).toBeNull();
-    expect(mapped.description).toContain("السعر على: كرطون");
-    expect(mapped.description).toContain("المادة: bambou");
-    expect(mapped.description).toContain("الفئة: ستائر");
-    expect(mapped.description).toContain("الشكل: كريستال");
+    expect(said(mapped)).toContain("السعر على: كرطون");
+    expect(said(mapped)).toContain("المادة: bambou");
+    expect(said(mapped)).toContain("الفئة: ستائر");
+    expect(said(mapped)).toContain("الشكل: كريستال");
     // "Sold by" is only asked when the price is by the metre or the square metre.
-    expect(mapped.description).not.toContain("يتباع بـ");
+    expect(said(mapped)).not.toContain("يتباع بـ");
   });
 
   it("words the size and the sale by what the price is for, in a shopkeeper's words", () => {
@@ -119,32 +123,32 @@ describe("mapIntakeProduct", () => {
     const roll = mapIntakeProduct(product({ price: "6000", priceUnit: "roll", ...dims, sellBy: "roll", qtyPerUnit: "1" }), {
       lengthAttributeKey: "len",
     });
-    expect(roll.description!.split("\n")).toEqual(["السعر: 6000 دج للرولو كامل", "مقاس الرولو: 3 متر × 1.2 متر"]);
+    expect(said(roll)!.split("\n")).toEqual(["السعر: 6000 دج للرولو كامل", "مقاس الرولو: 3 متر × 1.2 متر"]);
     expect(roll.attributes).toEqual({ len: "300-cm x 120-cm" });
     // By the metre the shop cuts the length: only the width is a fact, and a typed "sold by" is kept as written.
     const metre = mapIntakeProduct(product({ price: "1500", priceUnit: "linear_m", ...dims, sellBy: "طقم" }), {
       lengthAttributeKey: "len",
     });
-    expect(metre.description!.split("\n")).toEqual([
+    expect(said(metre)!.split("\n")).toEqual([
       "السعر: 1500 دج للمتر (نقصّو للزبون قد ما يحب)",
       "العرض: 1.2 متر",
       "يتباع بـ: طقم",
     ]);
     expect(metre.attributes).toEqual({ len: "120-cm" });
-    expect(`${roll.description}${metre.description}`).not.toContain("طولي");
+    expect(`${said(roll)}${said(metre)}`).not.toContain("طولي");
   });
 
   it("is in stock and without a TEXT line by default, and out of stock is not available", () => {
     expect(mapIntakeProduct(product()).available).toBe(true);
-    expect(mapIntakeProduct(product({ availability: "in_stock" })).description).toBeNull();
+    expect(said(mapIntakeProduct(product({ availability: "in_stock" })))).toBeNull();
     expect(mapIntakeProduct(product({ availability: "on_order" })).available).toBe(true);
     expect(mapIntakeProduct(product({ availability: "out_of_stock" })).available).toBe(false);
   });
 
   it("says one colour, and cuts a huge colour list by whole colours, never mid-line", () => {
-    expect(mapIntakeProduct(product({ singleColour: true })).description).toBe("لون واحد");
+    expect(said(mapIntakeProduct(product({ singleColour: true })))).toBe("لون واحد");
     const colours = Array.from({ length: 40 }, (_, i) => ({ code: `${i}`.padStart(40, "C"), name: "ن".repeat(80), photos: [] }));
-    const description = mapIntakeProduct(product({ colours, description: "x".repeat(2000) })).description!;
+    const description = said(mapIntakeProduct(product({ colours, description: "x".repeat(2000) })))!;
     expect(description.length).toBeLessThanOrEqual(4000);
     expect(description.startsWith("الألوان (40): ")).toBe(true);
     // The colour line stops at a whole colour; what room is left goes to the free text.
@@ -156,10 +160,10 @@ describe("mapIntakeProduct", () => {
 
   it("cuts only the free text when the card is over 4000", () => {
     const mapped = mapIntakeProduct(product({ price: "100", description: "ي".repeat(2000), comparison: "c" }));
-    expect(mapped.description!.split("\n")[0]).toBe("السعر: 100 دج");
-    expect(mapped.description!.length).toBeLessThanOrEqual(4000);
+    expect(said(mapped)!.split("\n")[0]).toBe("السعر: 100 دج");
+    expect(said(mapped)!.length).toBeLessThanOrEqual(4000);
     const cheap = mapIntakeProduct(product({ price: "100", description: "قصير" }));
-    expect(cheap.description).toBe("السعر: 100 دج\nقصير");
+    expect(said(cheap)).toBe("السعر: 100 دج\nقصير");
   });
 
   it("maps strengths, installation, places and the objections that have an answer", () => {

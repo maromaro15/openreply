@@ -6,6 +6,7 @@
  */
 import { cleanAttributeValues, listAttributes, type AttributeValue } from "@/lib/catalog/attributes";
 import { approveDraft, readDraftNote, type DraftError } from "@/lib/catalog/drafts";
+import { cardDescription } from "@/lib/catalog/facts";
 import { publicImagePath } from "@/lib/catalog/images";
 import { prisma } from "@/lib/db/client";
 import { productsOfCards } from "./shared";
@@ -105,7 +106,7 @@ export async function listReviewDrafts(workspaceId: string): Promise<ReviewDraft
       price: row.price,
       available: row.available,
       landingUrl: row.landingUrl,
-      description: row.description,
+      description: cardDescription({ ...row, colours: row.variants }, { wholesale: true }),
       howToUse: row.howToUse,
       strengths: row.strengths,
       comparisons: row.comparisons,

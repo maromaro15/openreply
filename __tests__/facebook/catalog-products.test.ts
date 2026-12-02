@@ -36,6 +36,25 @@ const fake = vi.hoisted(() => {
       available: true,
       landingUrl: null,
       description: null,
+      // The fact columns' own defaults (lib/catalog/facts.ts).
+      priceUnit: null,
+      lengthValue: null,
+      lengthUnit: null,
+      widthValue: null,
+      widthUnit: null,
+      thicknessValue: null,
+      thicknessUnit: null,
+      material: null,
+      look: [],
+      sellBy: null,
+      qtyPerUnit: null,
+      wholesalePrice: null,
+      wholesaleMin: null,
+      availability: null,
+      water: null,
+      heat: null,
+      warranty: null,
+      singleColour: false,
       howToUse: null,
       attributes: {},
       strengths: [],
@@ -270,6 +289,8 @@ const fake = vi.hoisted(() => {
 });
 
 vi.mock("@/lib/db/client", () => ({ prisma: fake.db }));
+
+import { noFacts } from "../../lib/catalog/facts";
 
 import {
   convertKnowledgeProduct,
@@ -556,6 +577,8 @@ describe("createProduct", () => {
       available: true,
       landingUrl: "https://shop.example/wb-7",
       description: "Lambris en bois traité.",
+      // A card made in the dashboard holds no fact of the catalog form.
+      facts: noFacts(),
       howToUse: "Clipser sur les tasseaux.",
       // Brand B's attribute and an unknown key are dropped; the rest coerced.
       attributes: { thickness: 1.5, material: "Bois", waterproof: true },

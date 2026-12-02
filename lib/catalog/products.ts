@@ -17,6 +17,7 @@ import { Prisma, type ProductSource, type ProductStatus } from "@/app/generated/
 import { prisma } from "@/lib/db/client";
 import { cleanAttributeValues, listAttributes, type AttributeValue, type TemplateAttribute } from "./attributes";
 import { codeKeyOf, MAX_CODE_LENGTH, normalizeCode } from "./codes";
+import { pickFacts, type ProductFacts } from "./facts";
 import { publicImagePath } from "./images";
 
 export const MAX_PRODUCTS = 2000;
@@ -82,6 +83,30 @@ const variantSchema = z.object({
   imageId: optionalText(MAX_ID_LENGTH),
 });
 
+const fact = (max: number) => z.string().max(max).nullable();
+
+/** The catalog form's facts as the columns hold them (lib/catalog/facts.ts). */
+const factsSchema = z.object({
+  priceUnit: fact(60),
+  lengthValue: fact(12),
+  lengthUnit: fact(60),
+  widthValue: fact(12),
+  widthUnit: fact(60),
+  thicknessValue: fact(12),
+  thicknessUnit: fact(60),
+  material: fact(60),
+  look: z.array(z.string().max(60)).max(12),
+  sellBy: fact(60),
+  qtyPerUnit: fact(120),
+  wholesalePrice: fact(40),
+  wholesaleMin: fact(120),
+  availability: fact(60),
+  water: fact(60),
+  heat: fact(60),
+  warranty: fact(60),
+  singleColour: z.boolean(),
+}) satisfies z.ZodType<ProductFacts>;
+
 export const productInputSchema = z.object({
   name: text(200).min(1, "Give the product a name."),
   code: optionalText(MAX_CODE_LENGTH).refine((code) => code === null || hasCodeKey(code), "A code needs a letter or a digit."),
@@ -98,6 +123,8 @@ export const productInputSchema = z.object({
   suitableFor: optionalText(2000),
   /** What the product is (wall decor, floor…): the owner's answers from Telegram are shared by a category's products. Left out: unchanged. */
   category: text(80).nullable().optional(),
+  /** Sent by the catalog form only. Left out by the dashboard's editor, the import and the reviews, which do not know them: unchanged. */
+  facts: factsSchema.optional(),
   objections: z
     .array(
       z.object({
@@ -180,7 +207,9 @@ export interface ProductDetail {
   price: string | null;
   available: boolean;
   landingUrl: string | null;
+  /** The free text. The lines of `facts` are written when the card is read (`cardDescription`). */
   description: string | null;
+  facts: ProductFacts;
   howToUse: string | null;
   /** Only the values the current template allows. */
   attributes: Record<string, AttributeValue>;
@@ -328,6 +357,7 @@ function toDetail(row: DetailRow, template: TemplateAttribute[]): ProductDetail 
     available: row.available,
     landingUrl: row.landingUrl,
     description: row.description,
+    facts: pickFacts(row),
     howToUse: row.howToUse,
     // A deleted attribute's values, or values that no longer fit its type,
     // are left in the JSON but never shown.
@@ -551,6 +581,7 @@ function prepare(input: ProductInput, template: TemplateAttribute[]) {
       suitableFor: input.suitableFor || null,
       // Left out by the spreadsheet import and the reviews, which do not know it: unchanged.
       ...(input.category === undefined ? {} : { category: input.category || null }),
+      ...(input.facts ?? {}),
       objections: input.objections.map(({ question, answer }) => ({ question, answer })),
       mainImageId: input.mainImageId || null,
     },

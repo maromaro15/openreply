@@ -98,7 +98,8 @@ export type ProductFacts = {
   singleColour: boolean;
 };
 
-const noFacts = (): ProductFacts => ({
+/** A card that says nothing. */
+export const noFacts = (): ProductFacts => ({
   priceUnit: null,
   lengthValue: null,
   lengthUnit: null,
@@ -119,8 +120,45 @@ const noFacts = (): ProductFacts => ({
   singleColour: false,
 });
 
+/** The fact columns, for a Prisma `select`. */
+export const FACT_COLUMNS = {
+  priceUnit: true,
+  lengthValue: true,
+  lengthUnit: true,
+  widthValue: true,
+  widthUnit: true,
+  thicknessValue: true,
+  thicknessUnit: true,
+  material: true,
+  look: true,
+  sellBy: true,
+  qtyPerUnit: true,
+  wholesalePrice: true,
+  wholesaleMin: true,
+  availability: true,
+  water: true,
+  heat: true,
+  warranty: true,
+  singleColour: true,
+} satisfies Record<keyof ProductFacts, true>;
+
+const FACT_KEYS = Object.keys(FACT_COLUMNS) as (keyof ProductFacts)[];
+
+/** The fact fields of a row that holds more than them. */
+export function pickFacts(row: ProductFacts): ProductFacts {
+  return Object.fromEntries(FACT_KEYS.map((key) => [key, row[key]])) as ProductFacts;
+}
+
+/** Whether the card holds any fact: one made by hand in the dashboard holds none. */
+export function hasFacts(facts: ProductFacts): boolean {
+  return FACT_KEYS.some((key) => (Array.isArray(facts[key]) ? facts[key].length > 0 : Boolean(facts[key])));
+}
+
 const MAX_DESCRIPTION = 4000;
 const SEP = "، ";
+/** A price as the link saves it: `String(number)`. */
+const PLAIN_NUMBER = String.raw`\d+(?:\.\d+)?(?:e[+-]?\d+)?`;
+const PLAIN_PRICE = new RegExp(`^${PLAIN_NUMBER}$`);
 
 type Labels = Readonly<Record<string, string>>;
 
@@ -144,6 +182,38 @@ export function clip(text: string, max: number): string {
     out += char;
   }
   return `${out.trimEnd()}…`;
+}
+
+export function asciiDigits(text: string): string {
+  return text
+    .replace(/[\u0660-\u0669]/g, (digit) => String(digit.charCodeAt(0) - 0x660))
+    .replace(/[\u06f0-\u06f9]/g, (digit) => String(digit.charCodeAt(0) - 0x6f0));
+}
+
+/**
+ * The price as a plain number in text, or null. Digits may be Arabic-Indic or
+ * Persian; "٫" is the decimal point; "٬" and spaces separate thousands. A lone
+ * "," or "." with exactly three digits after it is a thousands separator
+ * ("1,200"), with both kinds the last one is the decimal point ("1.200,50"),
+ * otherwise it is the decimal point ("3,5"). Not positive: no price.
+ */
+export function parsePrice(value: string | null | undefined): string | null {
+  if (!value) return null;
+  let text = asciiDigits(value).replace(/\u066b/g, ".").replace(/[\u066c\s\u00a0\u2009\u202f]/g, "");
+  text = text.replace(/[^\d.,]/g, "");
+  const lastDot = text.lastIndexOf(".");
+  const lastComma = text.lastIndexOf(",");
+  if (lastDot >= 0 && lastComma >= 0) {
+    const [decimal, thousands] = lastDot > lastComma ? [".", ","] : [",", "."];
+    text = text.split(thousands).join("").replace(decimal, ".");
+  } else if (lastDot >= 0 || lastComma >= 0) {
+    const mark = lastDot >= 0 ? "." : ",";
+    const parts = text.split(mark);
+    const grouped = parts.length > 2 || parts[parts.length - 1].length === 3;
+    text = grouped ? parts.join("") : text.replace(mark, ".");
+  }
+  const number = Number.parseFloat(text);
+  return Number.isFinite(number) && number > 0 ? String(number) : null;
 }
 
 /** "3 متر", as typed; nothing without both the number and the unit. */
@@ -216,6 +286,36 @@ export function describe(facts: string[], colours: FactColour[], singleColour: b
   return joined ? joined.slice(0, MAX_DESCRIPTION) : null;
 }
 
+/** What a card's description is written from. A Product row with its colours fits. */
+export type FactsCard = ProductFacts & {
+  price: string | null;
+  category: string | null;
+  /** The shop owner's free text. */
+  description: string | null;
+  colours: FactColour[];
+};
+
+/**
+ * The description as the bot and the team read it: the facts' lines, the
+ * colours' line, then the free text. A card that holds no fact (one made by
+ * hand in the dashboard, or one whose lines are still in its description) has
+ * no lines: its description is its text. `wholesale: false` is the bot's
+ * reading, which never holds the wholesale price.
+ */
+export function cardDescription(card: FactsCard, { wholesale }: { wholesale: boolean }): string | null {
+  if (!hasFacts(card)) return card.description;
+  return describe(cardLines(card, { wholesale }), card.colours, card.singleColour, card.description);
+}
+
+/** The fact lines of a card as it stands; none for a card that holds no fact. */
+export function cardLines(card: Omit<FactsCard, "description" | "colours">, { wholesale }: { wholesale: boolean }): string[] {
+  if (!hasFacts(card)) return [];
+  const facts = wholesale ? card : { ...card, wholesalePrice: null, wholesaleMin: null };
+  // A price typed by hand in the dashboard ("4 500 دج") is said as its number.
+  const price = card.price && PLAIN_PRICE.test(card.price) ? card.price : parsePrice(card.price);
+  return factLines(facts, price, card.category);
+}
+
 /** What a description's leading lines say. */
 export type FactsRead = {
   facts: ProductFacts;
@@ -241,7 +341,6 @@ function unitOf(map: Labels, old: Labels, text: string): string {
   return id === text ? idOf(old, text) : id;
 }
 
-const PLAIN_NUMBER = String.raw`\d+(?:\.\d+)?(?:e[+-]?\d+)?`;
 const PRICE_LINE = new RegExp(`^السعر: (${PLAIN_NUMBER}) دج(?: (.+))?$`);
 const WHOLESALE_LINE = new RegExp(`^سعر الجملة: (${PLAIN_NUMBER}) دج(?: \\(أقل كمية: (.+)\\))?$`);
 const SIZE_LINE = new RegExp(`^(العرض|المقاس|${Object.values(LABELS.sizeOf).join("|")}): (.+)$`);
@@ -376,6 +475,7 @@ const FACT_LIKE = new RegExp(
 export type FactsSource = {
   description: string | null;
   price: string | null;
+  available: boolean;
   category: string | null;
   strengths: string[];
   /** The card's colours, in their order. */
@@ -384,8 +484,12 @@ export type FactsSource = {
 
 export type FactsPlan = (
   | { action: "none" }
-  /** The card's lines give `facts`; `category` fills an empty column. */
-  | { action: "fill"; facts: ProductFacts; category: string | null; read: FactsRead }
+  /**
+   * The card's lines give `facts`; `category` fills an empty column and `free`
+   * is what stays in the description. `reworded`: the lines are worded as the
+   * first day wrote them, and the card will say them in today's words.
+   */
+  | { action: "fill"; facts: ProductFacts; category: string | null; free: string | null; read: FactsRead; reworded: string | null }
   /** The lines written again from the fields are not the card's lines: a person decides. */
   | { action: "review"; reason: string }
 ) & {
@@ -407,10 +511,11 @@ function firstDifference(description: string, rebuilt: string | null): string {
 
 /**
  * Whether a card's fact fields can be filled from its description: only when
- * the lines, written again from the fields, give the description back
- * character for character. Nothing here changes the description.
+ * the card, read from its fields, says the description character for
+ * character. With `reword`, a card whose lines differ only in their wording
+ * (the same facts read from both) is filled too. Nothing is written here.
  */
-export function planFacts(card: FactsSource): FactsPlan {
+export function planFacts(card: FactsSource, { reword = false }: { reword?: boolean } = {}): FactsPlan {
   const read = readFacts(card.description);
   const strays = read.free.split("\n").filter((line) => FACT_LIKE.test(line));
   if (read.known === 0 || !card.description) return { action: "none", strays };
@@ -420,14 +525,20 @@ export function planFacts(card: FactsSource): FactsPlan {
   if (read.category && card.category && read.category !== card.category) {
     return { action: "review", reason: `the category line says "${read.category}", the category field holds "${card.category}"`, strays };
   }
-  // "No" is a description line; "yes" and "a little" were written as strengths.
+  // "No" is a description line; "yes" and "a little" were written as strengths. In stock had no line at all.
   const facts: ProductFacts = {
     ...read.facts,
+    availability: read.facts.availability ?? (card.available ? "in_stock" : null),
     water: read.facts.water ?? stands(card.strengths, RESISTANCE.water),
     heat: read.facts.heat ?? stands(card.strengths, RESISTANCE.heat),
   };
   const category = card.category ?? read.category;
-  const rebuilt = describe(factLines(facts, card.price, category), card.colours, facts.singleColour, read.free);
-  if (rebuilt !== card.description) return { action: "review", reason: firstDifference(card.description, rebuilt), strays };
-  return { action: "fill", facts, category, read, strays };
+  const free = read.free || null;
+  const rebuilt = cardDescription({ ...facts, price: card.price, category, colours: card.colours, description: free }, { wholesale: true });
+  const fill = { action: "fill" as const, facts, category, free, read, strays };
+  if (rebuilt === card.description) return { ...fill, reworded: null };
+  const reason = firstDifference(card.description, rebuilt);
+  const again = readFacts(rebuilt);
+  const sameReading = JSON.stringify([again.facts, again.price, again.category, again.colours, again.free]) === JSON.stringify([read.facts, read.price, read.category, read.colours, read.free]);
+  return reword && sameReading ? { ...fill, reworded: reason } : { action: "review", reason, strays };
 }

@@ -15,6 +15,7 @@
  */
 import { z } from "zod";
 import type { KnowledgeInterview, Prisma } from "@/app/generated/prisma/client";
+import { FACT_COLUMNS, hasFacts } from "@/lib/catalog/facts";
 import { prisma } from "@/lib/db/client";
 import { getTelegramBot, telegramBotToken } from "@/lib/alerts/settings";
 import {
@@ -231,12 +232,12 @@ export async function interviewCandidates(
 ): Promise<{ id: string; name: string; filled: number }[]> {
   const rows = await prisma.product.findMany({
     where: { workspaceId, status: "ACTIVE" },
-    select: { id: true, name: true, strengths: true, comparisons: true, suitableFor: true, objections: true, description: true },
+    select: { id: true, name: true, strengths: true, comparisons: true, suitableFor: true, objections: true, description: true, ...FACT_COLUMNS },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     take: 1000,
   });
   return rows
-    .map((row, index) => ({ row, index, filled: filledFields(row), described: row.description?.trim() ? 1 : 0 }))
+    .map((row, index) => ({ row, index, filled: filledFields(row), described: row.description?.trim() || hasFacts(row) ? 1 : 0 }))
     .sort((a, b) => a.filled - b.filled || a.described - b.described || a.index - b.index)
     .slice(0, take)
     .map(({ row, filled }) => ({ id: row.id, name: oneLine(row.name, 120), filled }));

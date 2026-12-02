@@ -23,6 +23,7 @@ import type { Prisma } from "@/app/generated/prisma/client";
 import { listAttributes } from "@/lib/catalog/attributes";
 import { codeKeyOf, normalizeCode } from "@/lib/catalog/codes";
 import { draftNote, readDraftNote } from "@/lib/catalog/drafts";
+import { cardDescription, FACT_COLUMNS } from "@/lib/catalog/facts";
 import { MAX_IMAGES_PER_WORKSPACE, newPublicId } from "@/lib/catalog/images";
 import { createProduct, productInputSchema, updateProduct, type ProductInput } from "@/lib/catalog/products";
 import { prisma } from "@/lib/db/client";
@@ -187,7 +188,8 @@ async function sameAsApproved(
     price: mapped.price,
     available: mapped.available,
     landingUrl: mapped.landingUrl,
-    description: mapped.description,
+    // The card as it reads, facts and free text: the same on a card whose lines are still in its description.
+    description: cardDescription({ ...mapped.facts, ...mapped }, { wholesale: true }),
     howToUse: mapped.howToUse,
     strengths: mapped.strengths,
     comparisons: mapped.comparisons,
@@ -205,13 +207,15 @@ async function sameAsApproved(
       available: true,
       landingUrl: true,
       description: true,
+      ...FACT_COLUMNS,
+      category: true,
       howToUse: true,
       strengths: true,
       comparisons: true,
       suitableFor: true,
       objections: true,
       attributes: true,
-      variants: { where: { workspaceId }, select: { code: true, name: true, hex: true } },
+      variants: { where: { workspaceId }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], select: { code: true, name: true, hex: true } },
       images: { where: { workspaceId }, select: { sha256: true } },
     },
   });
@@ -227,7 +231,7 @@ async function sameAsApproved(
         price: row.price,
         available: row.available,
         landingUrl: row.landingUrl,
-        description: row.description,
+        description: cardDescription({ ...row, colours: row.variants }, { wholesale: true }),
         howToUse: row.howToUse,
         strengths: row.strengths,
         comparisons: row.comparisons,
@@ -424,6 +428,7 @@ async function processProduct(
       status: "DRAFT",
       landingUrl: mapped.landingUrl,
       description: mapped.description,
+      facts: mapped.facts,
       howToUse: mapped.howToUse,
       // What a person added to the draft in review stays; the form only owns what it sent.
       attributes: { ...((existing?.attributes ?? {}) as Record<string, unknown>), ...mapped.attributes },

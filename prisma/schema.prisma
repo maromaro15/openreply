@@ -1030,13 +1030,13 @@ model Product {
   available   Boolean       @default(true)
   landingUrl  String?
   /// The product's category, in the brand's words ("ديكور حيط"): saved answers are kept per category.
-  /// Empty on older cards: the description's "الفئة:" line is read instead (lib/questions/saved.ts).
+  /// Empty on a card not moved yet: its description's "الفئة:" line is read instead (lib/questions/saved.ts).
   category    String?
-  /// Free text about the product, in the brand's words.
+  /// Free text about the product, in the brand's words. The facts below are not in it: their lines
+  /// are written when the card is read (`cardDescription` in lib/catalog/facts.ts).
   description String?
   /// The facts the catalog form asks for, one column each, as the form sends them: a known id
-  /// ("pvc", "linear_m") or what the shop owner typed. lib/catalog/facts.ts writes the description
-  /// lines the bot reads for them, and reads those lines back.
+  /// ("pvc", "linear_m") or what the shop owner typed.
   /// What the price is for: "piece", "sqm", "linear_m", "roll", "carton".
   priceUnit      String?
   /// A size is the number as typed ("3", "0,6") and its unit: "cm", "m", "mm".

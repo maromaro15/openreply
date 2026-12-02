@@ -16,7 +16,10 @@ import { prisma } from "@/lib/db/client";
 /** More than a brand will ever answer by hand. */
 const MAX_SAVED_ANSWERS = 500;
 
-/** A card's category: its own column, or on an older card its description's "الفئة:" line. */
+/**
+ * A card's category: its own column. The description's "الفئة:" line is read only for a card whose
+ * lines are still in its description (scripts/product-facts-backfill.ts has not moved it yet).
+ */
 export function productCategory(product: { category?: string | null; description?: string | null }): string | null {
   const own = product.category?.trim();
   if (own) return own;

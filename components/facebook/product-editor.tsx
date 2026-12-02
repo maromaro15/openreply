@@ -11,6 +11,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { normalizeCode } from "@/lib/catalog/codes";
+import { cardLines, type ProductFacts } from "@/lib/catalog/facts";
 import { translateReason, type FbI18n, type FbStaticKey } from "@/lib/facebook/i18n";
 import { useFbI18n } from "@/lib/facebook/i18n/client";
 
@@ -45,6 +46,8 @@ export type ProductDetail = {
   available: boolean;
   landingUrl: string | null;
   description: string | null;
+  /** What the catalog form asked (size, material…). Read only here: the form changes them. */
+  facts?: ProductFacts;
   howToUse: string | null;
   attributes: Record<string, string | number | boolean>;
   strengths: string[];
@@ -443,6 +446,10 @@ export default function ProductEditor({
 
   const productId = saved?.id ?? null;
   const readOnly = !canEdit;
+  // The lines the bot reads for the form's facts, with the price and category as typed here.
+  const factsShown = saved?.facts
+    ? cardLines({ ...saved.facts, price: draft.price.trim() || null, category: draft.category.trim() || null }, { wholesale: true })
+    : [];
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((current) => ({ ...current, [key]: value }));
   const setVariant = (key: string, patch: Partial<VariantDraft>) =>
     setDraft((current) => ({
@@ -610,6 +617,13 @@ export default function ProductEditor({
               className={inputClass}
             />
           </Field>
+          {factsShown.length > 0 && (
+            <Field label={t("Product facts from the catalog form (changed from the form, not here)")}>
+              <div dir="auto" className="whitespace-pre-line rounded border border-border bg-surface px-3 py-2 text-sm text-muted">
+                {factsShown.join("\n")}
+              </div>
+            </Field>
+          )}
           <Field label={t("Description")}>
             <textarea
               value={draft.description}
