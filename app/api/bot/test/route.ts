@@ -10,6 +10,10 @@ import { mergeOrder, orderSummary, parseOrderDraft } from "@/lib/bot/order";
 import { goalCollectsOrder } from "@/lib/bot/persona";
 import { isOrderReady } from "@/lib/bot/persona-store";
 import { loadCatalogForBot } from "@/lib/catalog/bot";
+import { postModels } from "@/lib/catalog/models";
+import { sizeAndPrice } from "@/lib/bot/measure";
+import { prisma } from "@/lib/db/client";
+import { landingUrlFor } from "@/lib/facebook/comments";
 import { loadVoiceForBot } from "@/lib/voice/store";
 import { BOT_TEST_LIMIT_PER_HOUR, rateLimitedResponse, takeWorkspaceQuota } from "@/lib/limits/rate-limit";
 import { LIKE_BUTTON, loadActionProducts, publicBaseUrl } from "@/lib/facebook/bot-actions-send";
@@ -31,6 +35,8 @@ const bodySchema = z.object({
     .default([]),
   /** The order details collected so far in this test, as this route returned them. */
   order: z.unknown().optional(),
+  /** The campaign whose post the customer would come from, as on Messenger. */
+  campaignId: z.string().trim().max(64).optional(),
 });
 
 /**
@@ -54,16 +60,31 @@ export async function POST(request: NextRequest) {
     ...parsed.data.history.filter((message) => message.from === "customer").map((message) => message.text),
     parsed.data.message,
   ];
-  const [settings, knowledge, catalog, voice] = await Promise.all([
+  const [settings, knowledge, catalog, voice, campaign] = await Promise.all([
     getBotSettings(context.workspaceId),
     listKnowledge(context.workspaceId),
     loadCatalogForBot(context.workspaceId),
     loadVoiceForBot(context.workspaceId, customerTexts),
+    parsed.data.campaignId
+      ? prisma.facebookCampaign.findFirst({
+          where: { id: parsed.data.campaignId, workspaceId: context.workspaceId },
+          include: { products: { orderBy: { position: "asc" }, select: { productId: true } } },
+        })
+      : Promise.resolve(null),
   ]);
   // As in a conversation: what the customer and the Page said, oldest first.
-  const texts = [...parsed.data.history.map((message) => message.text), parsed.data.message];
+  const lines = [...parsed.data.history, { from: "customer" as const, text: parsed.data.message }];
+  const texts = lines.map((message) => message.text);
   const mentioned = mentionedProductIds(catalog.products, texts);
-  const cards = selectCardProducts(catalog.products, { mentionedIds: mentioned }, getBotMaxFullCards());
+  // A post with several models: which one first, as on Messenger (lib/catalog/models.ts).
+  const post = postModels(campaign?.products.map(({ productId }) => productId) ?? [], catalog.products, lines);
+  const cards = selectCardProducts(
+    catalog.products,
+    { campaignProductId: post ? null : (campaign?.productId ?? null), campaignProductIds: post?.cardIds, mentionedIds: mentioned },
+    getBotMaxFullCards()
+  );
+  // As on Messenger: a last message in Latin letters gets the fixed sentences in French.
+  const french = /\p{Script=Latin}/u.test(parsed.data.message) && !/\p{Script=Arabic}/u.test(parsed.data.message);
   // Whatever the browser sends back is checked again, like a stored draft.
   const previousDraft = parseOrderDraft(parsed.data.order ?? null);
   const { handoffMessage } = settings;
@@ -73,7 +94,7 @@ export async function POST(request: NextRequest) {
     instructions: settings.instructions,
     // With the owner's saved answers about the shop itself, as in a conversation.
     knowledge: [...knowledge, ...catalog.savedFaq],
-    campaign: null,
+    campaign: campaign ? { name: campaign.name, botContext: campaign.botContext, landingUrl: landingUrlFor(campaign) } : null,
     history: [
       ...parsed.data.history.map((message) => ({ from: message.from, by: "bot" as const, text: message.text })),
       { from: "customer" as const, text: parsed.data.message },
@@ -86,12 +107,13 @@ export async function POST(request: NextRequest) {
     voice,
     // The buyer's sizes: the model reads them, the code computes, as on Messenger.
     measure: catalog.products.length > 0,
+    ...(post ? { models: post.prompt } : {}),
   }, {
     calculator: {
       products: catalog.products,
-      preferred: cards.map((card) => card.id),
-      // As on Messenger: a last message in Latin letters gets the fixed sentences in French.
-      french: /\p{Script=Latin}/u.test(parsed.data.message) && !/\p{Script=Arabic}/u.test(parsed.data.message),
+      preferred: post?.chosen ? [post.chosen] : cards.map((card) => card.id),
+      french,
+      ...(post?.choose ? { choose: post.choose } : {}),
     },
   });
 
@@ -108,10 +130,23 @@ export async function POST(request: NextRequest) {
     orderReady && answer.decision.kind === "handoff" && answer.decision.source !== "model"
       ? { kind: "handoff" as const, category: "ORDER_READY" as const, reason: readyReason, source: "system" as const }
       : answer.decision;
-  // The pictures it would send after its words, checked against the catalog as on Messenger.
-  const plans =
-    decision.kind === "reply" && answer.actions.length > 0
-      ? planActions(answer.actions, await loadActionProducts(context.workspaceId)).plans
+  // The pictures it would send after its words, checked against the catalog as on Messenger:
+  // the ones the model asked for, or the models to choose from, each with its size and price.
+  const choices = answer.measured?.kind === "choose" ? answer.measured.productIds : [];
+  const actionProducts = decision.kind === "reply" && (answer.actions.length > 0 || choices.length > 0) ? await loadActionProducts(context.workspaceId) : [];
+  const plans = choices.length
+    ? [
+        {
+          type: "compare" as const,
+          cards: choices.flatMap((id) => {
+            const product = actionProducts.find((candidate) => candidate.id === id);
+            const calc = catalog.products.find((candidate) => candidate.id === id)?.calc;
+            return product?.imagePath ? [{ title: product.name, subtitle: sizeAndPrice(calc, french), imagePath: product.imagePath }] : [];
+          }),
+        },
+      ].filter((plan) => plan.cards.length > 0)
+    : actionProducts.length
+      ? planActions(answer.actions, actionProducts).plans
       : [];
   const pictures =
     plans.length > 0

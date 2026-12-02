@@ -220,6 +220,8 @@
   "Rules": "القواعد",
   "Information": "معلومات عامة",
   "Try the bot": "جرّب البوت",
+  "The customer comes from the post of": "الزبون جاي من منشور الحملة",
+  "No campaign": "بلا حملة",
   "The bot quotes prices exactly as written here. An unavailable product stays known, so the bot can say it is out of stock.": "البوت ينقل الأسعار حرفياً كما هي مكتوبة هنا. المنتج غير المتوفر يبقى معروفاً للبوت، فيقول إنه غير متوفر حالياً.",
   "One entry per wilaya or area, with its fee and delivery time.": "سطر لكل ولاية أو منطقة، مع سعر التوصيل ومدته.",
   "Questions customers often ask, with the exact answer.": "الأسئلة التي يطرحها الزبائن كثيراً، مع جوابها بالضبط.",

@@ -3,6 +3,7 @@
  * The code decides, never the model: a model is confirmed only when the
  * buyer's own message points at one and only one of them. Pure.
  */
+import { isPostChoice } from "@/lib/bot/measure";
 import { cardCm, writtenNumbers } from "./calc";
 import { mentionedProductIds, type CatalogProduct } from "./prompt";
 
@@ -48,4 +49,34 @@ export function chosenModel(models: CatalogProduct[], messages: BuyerMessage[], 
     if (chosen) return chosen;
   }
   return null;
+}
+
+/** A post's model as the prompt names it: two models may share a name, never a code. */
+const modelLabel = (model: CatalogProduct) => (model.code ? `${model.name} (${model.code})` : model.name);
+
+/**
+ * A campaign's post with several models, in a conversation: the one chosen,
+ * the full cards to show, what the prompt says, and the question to ask
+ * before a choice (with how many times it was asked). Null for one model or
+ * none. Shared by Messenger and the "try the bot" box.
+ */
+export function postModels(
+  productIds: string[],
+  products: CatalogProduct[],
+  messages: { from: "customer" | "page"; text: string; photoIds?: string[] }[],
+  likedNow: string | null = null
+) {
+  const models = productIds.flatMap((id) => products.filter((product) => product.id === id));
+  if (models.length < 2) return null;
+  const said = messages.filter((message) => message.from === "customer").map((message) => ({ text: message.text, photoIds: message.photoIds ?? [] }));
+  const picked = models.find((model) => model.id === chosenModel(models, said, likedNow));
+  const ids = models.map((model) => model.id);
+  return {
+    chosen: picked?.id ?? null,
+    cardIds: picked ? [picked.id] : ids,
+    prompt: { names: models.map(modelLabel), chosen: picked ? modelLabel(picked) : null },
+    choose: picked
+      ? undefined
+      : { productIds: ids, asked: messages.filter((message) => message.from === "page" && isPostChoice(message.text)).length },
+  };
 }

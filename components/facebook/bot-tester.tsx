@@ -5,7 +5,7 @@
  * handoff with its category and reason. Nothing is sent on Messenger and no
  * alert goes out; the conversation lives in this box only.
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { HandoffCategory } from "@/app/generated/prisma/client";
 import { CUSTOMER_STATE_BADGE, CUSTOMER_STATE_LABELS, ORDER_LINE_LABELS } from "@/lib/bot/labels";
 import type { OrderFieldValue } from "@/lib/bot/order";
@@ -103,6 +103,16 @@ export default function BotTester({ botEnabled, aiConfigured }: { botEnabled: bo
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The campaign whose post the customer would come from: its products are the post's models.
+  const [campaigns, setCampaigns] = useState<{ id: string; name: string }[]>([]);
+  const [campaignId, setCampaignId] = useState("");
+
+  useEffect(() => {
+    fetch("/api/facebook/campaigns")
+      .then((response) => (response.ok ? response.json() : null))
+      .then((payload) => setCampaigns(payload?.data?.campaigns ?? []))
+      .catch(() => undefined);
+  }, []);
 
   async function ask() {
     const message = draft.trim();
@@ -123,7 +133,7 @@ export default function BotTester({ botEnabled, aiConfigured }: { botEnabled: bo
       const response = await fetch("/api/bot/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message, history: history.slice(-20), order }),
+        body: JSON.stringify({ message, history: history.slice(-20), order, ...(campaignId ? { campaignId } : {}) }),
       });
       const payload = await response.json().catch(() => null);
       if (!response.ok || !payload?.success) {
@@ -171,6 +181,31 @@ export default function BotTester({ botEnabled, aiConfigured }: { botEnabled: bo
         <p className="text-sm text-muted">
           {t("The bot is off: it will not answer real messages until you turn it on in Settings.")}
         </p>
+      )}
+
+      {campaigns.length > 0 && (
+        <label className="block space-y-1 text-sm text-foreground">
+          <span>{t("The customer comes from the post of")}</span>
+          <select
+            value={campaignId}
+            disabled={busy}
+            onChange={(event) => {
+              // Another post is another conversation.
+              setCampaignId(event.target.value);
+              setTurns([]);
+              setOrder(null);
+              setError(null);
+            }}
+            className="block w-full rounded border border-border bg-surface px-3 py-2 text-sm text-foreground"
+          >
+            <option value="">{t("No campaign")}</option>
+            {campaigns.map((campaign) => (
+              <option key={campaign.id} value={campaign.id}>
+                {campaign.name}
+              </option>
+            ))}
+          </select>
+        </label>
       )}
 
       <div className="min-h-48 space-y-3 rounded border border-border p-4">

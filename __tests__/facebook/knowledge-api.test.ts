@@ -13,6 +13,7 @@ const db = vi.hoisted(() => ({
   botSettings: { findUnique: vi.fn(), upsert: vi.fn() },
   knowledgeEntry: { findMany: vi.fn(), count: vi.fn(), create: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
   facebookPage: { findMany: vi.fn() },
+  facebookCampaign: { findFirst: vi.fn() },
   product: { findMany: vi.fn() },
   productAttribute: { findMany: vi.fn() },
   // The owner's saved answers (change 4): none, unless a test says so.
@@ -302,6 +303,41 @@ describe("/api/bot/test", () => {
       result: { text: "", finishReason: "STOP", usage: null },
     });
     expect((await (await ask({ message: "الكولي وصل مكسور" })).json()).data.pictures).toBeNull();
+  });
+
+  it("a campaign's post with two models: which one first, with their pictures, sizes and prices", async () => {
+    vi.stubEnv("GOOGLE_API_KEY", "AIza-x");
+    const model = (id: string, name: string, widthValue: string, publicId: string) => ({
+      id, name, code: null, price: "1050", available: true, landingUrl: null, description: null, howToUse: null,
+      attributes: {}, strengths: [], comparisons: null, suitableFor: null, objections: [], related: [], variants: [],
+      priceUnit: "sqm", lengthValue: "25", lengthUnit: "m", widthValue, widthUnit: "m", sellBy: "roll", qtyPerUnit: null, look: [],
+      mainImage: { publicId },
+    });
+    db.product.findMany.mockResolvedValue([model("m2", "Moquette 2 m", "2", "A".repeat(32)), model("m4", "Moquette 4 m", "4", "B".repeat(32))]);
+    db.facebookCampaign.findFirst.mockResolvedValue({
+      id: "camp_1", name: "Moquette", botContext: null, landingUrl: "https://shop.example/moquette", addUtm: false, productId: "m2",
+      products: [{ productId: "m2" }, { productId: "m4" }],
+    });
+    ai.generateJson.mockResolvedValue({
+      data: { handoff: false, category: "NONE", reason: "", reply: "", choose_model: true },
+      result: { text: "", finishReason: "STOP", usage: null },
+    });
+    const { data } = await (await ask({ message: "شحال السعر؟", campaignId: "camp_1" })).json();
+    expect(db.facebookCampaign.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "camp_1", workspaceId: "ws_a" } }));
+    expect(data.decision).toEqual({
+      kind: "reply",
+      text: "عندنا زوج موديلات في هذا المنشور: Moquette 2 m (25 متر × 2 متر، 1050 دج للمتر المربع)، وMoquette 4 m (25 متر × 4 متر، 1050 دج للمتر المربع). أنهي تحب؟",
+    });
+    expect(data.pictures.sets).toEqual([
+      {
+        type: "compare",
+        cards: [
+          { title: "Moquette 2 m", subtitle: "25 متر × 2 متر، 1050 دج للمتر المربع", imagePath: `/api/public/media/${"A".repeat(32)}` },
+          { title: "Moquette 4 m", subtitle: "25 متر × 4 متر، 1050 دج للمتر المربع", imagePath: `/api/public/media/${"B".repeat(32)}` },
+        ],
+      },
+    ]);
+    expect(ai.generateJson.mock.calls[0][0].systemInstruction).toContain("## THE POST'S MODELS");
   });
 
   it("validates the question", async () => {

@@ -45,8 +45,8 @@ import { isOrderReady } from "@/lib/bot/persona-store";
 import { photoQuestion, recognitionPromptLine, yesOrNo, type PhotoAnswer, type Recognition } from "@/lib/catalog/recognize";
 import { IMAGE, parseImageAnalysis, recognizedProductIds } from "./image-recognition";
 import { PICTURES, sendBotActions, sendChoiceCards, sendProductPicture } from "./bot-actions-send";
-import { isPostChoice, sizeAndPrice } from "@/lib/bot/measure";
-import { chosenModel } from "@/lib/catalog/models";
+import { sizeAndPrice } from "@/lib/bot/measure";
+import { postModels } from "@/lib/catalog/models";
 import { ltrCodes } from "@/lib/catalog/bidi";
 import { loadCatalogForBot, rememberFocus } from "@/lib/catalog/bot";
 import {
@@ -211,9 +211,6 @@ function photoToAsk(photos: TurnPhoto[]): TurnPhoto | null {
 }
 
 /** The customer's last written message is in Latin letters: the bot's own words are in French. */
-/** A post's model as the prompt names it: two models may share a name, never a code. */
-const modelLabel = (model: { name: string; code: string | null }) => (model.code ? `${model.name} (${model.code})` : model.name);
-
 function writesFrench(messages: FacebookMessage[]): boolean {
   const last = [...messages].reverse().find((message) => message.direction === "INBOUND" && /\p{L}/u.test(message.text ?? ""));
   return !!last?.text && /\p{Script=Latin}/u.test(last.text) && !/\p{Script=Arabic}/u.test(last.text);
@@ -622,30 +619,23 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
   // The post's models, when the campaign shows several: the one the buyer
   // chose, by the code (lib/catalog/models.ts), or none yet. A «نحب هذا» tap
   // put its product first in the focus.
-  const models = (campaign?.products ?? []).flatMap(({ productId }) => catalog.products.filter((product) => product.id === productId));
   const liked = pending.at(-1)?.text?.startsWith("👍") ? (conversation.focusProductIds[0] ?? null) : null;
   // ponytail: the choice is read in the messages the bot reads back (BOT_HISTORY_MESSAGES); older, it is asked again.
-  const chosen =
-    models.length > 1
-      ? chosenModel(
-          models,
-          history
-            .filter((message) => message.direction === "INBOUND")
-            .map((message) => {
-              const analysis = parseImageAnalysis(message.imageAnalysis);
-              // A photo counts only when known for sure, not when it only looks like one.
-              const photoIds = analysis?.status === "DONE" && analysis.recognition.kind === "match" ? [analysis.recognition.productId] : [];
-              return { text: message.text ?? message.transcript ?? "", photoIds };
-            }),
-          liked
-        )
-      : null;
-  const picked = models.find((model) => model.id === chosen);
-  const postIds = models.length > 1 ? (chosen ? [chosen] : models.map((model) => model.id)) : [];
+  const post = postModels(
+    (campaign?.products ?? []).map(({ productId }) => productId),
+    catalog.products,
+    history.map((message) => {
+      const analysis = parseImageAnalysis(message.imageAnalysis);
+      // A photo counts only when known for sure, not when it only looks like one.
+      const photoIds = analysis?.status === "DONE" && analysis.recognition.kind === "match" ? [analysis.recognition.productId] : [];
+      return { from: message.direction === "INBOUND" ? "customer" : "page", text: message.text ?? message.transcript ?? "", photoIds };
+    }),
+    liked
+  );
   const focus = await rememberFocus(conversation.id, mentioned, conversation.focusProductIds);
   const cards = selectCardProducts(
     catalog.products,
-    { campaignProductId: models.length > 1 ? null : (campaign?.productId ?? null), campaignProductIds: postIds, focusIds: focus, mentionedIds: mentioned },
+    { campaignProductId: post ? null : (campaign?.productId ?? null), campaignProductIds: post?.cardIds, focusIds: focus, mentionedIds: mentioned },
     getBotMaxFullCards()
   );
 
@@ -770,27 +760,13 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
     ...(ask ? { askShop: { waitMessage: ask.waitMessage, open } } : {}),
     // The buyer's sizes: the model reads them, the code computes (lib/catalog/calc.ts).
     measure: catalog.products.length > 0,
-    ...(models.length > 1
-      ? {
-          models: {
-            names: models.map(modelLabel),
-            chosen: picked ? modelLabel(picked) : null,
-          },
-        }
-      : {}),
+    ...(post ? { models: post.prompt } : {}),
   }, {
     calculator: {
       products: catalog.products,
-      preferred: chosen ? [chosen] : cards.map((card) => card.id),
+      preferred: post?.chosen ? [post.chosen] : cards.map((card) => card.id),
       french: writesFrench(history),
-      ...(models.length > 1 && !chosen
-        ? {
-            choose: {
-              productIds: models.map((model) => model.id),
-              asked: history.filter((message) => message.direction === "OUTBOUND" && isPostChoice(message.text ?? "")).length,
-            },
-          }
-        : {}),
+      ...(post?.choose ? { choose: post.choose } : {}),
     },
   });
   if (answer.error) console.warn(`[Facebook bot] ${conversationId}: ${answer.error}`);

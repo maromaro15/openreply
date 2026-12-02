@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CalcCard } from "@/lib/catalog/calc";
-import { chosenModel } from "@/lib/catalog/models";
+import { chosenModel, postModels } from "@/lib/catalog/models";
 import type { CatalogProduct } from "@/lib/catalog/prompt";
 
 /** Which of a post's models the buyer means: the code decides (docs/plan-calculator.md, 7.3). */
@@ -71,5 +71,37 @@ describe("the model the buyer chose", () => {
     expect(chosenModel(twins, tap, "y")).toBe("y");
     // A tap on an older message is not this turn's.
     expect(chosenModel(twins, [...tap, ...said("شحال؟")], "y")).toBeNull();
+  });
+});
+
+describe("a post's models in a conversation", () => {
+  const ids = MODELS.map((model) => model.id);
+  it("one model or none: nothing to choose", () => {
+    expect(
+      postModels(
+        ["a"],
+        MODELS,
+        said("شحال؟").map((m) => ({ from: "customer" as const, ...m }))
+      )
+    ).toBeNull();
+  });
+
+  it("before the choice: every model's card, and the times the question was asked", () => {
+    const post = postModels(ids, MODELS, [
+      { from: "customer", text: "شحال السعر؟" },
+      { from: "page", text: "عندنا زوج موديلات في هذا المنشور: … أنهي تحب؟" },
+      { from: "customer", text: "شحال؟" },
+    ]);
+    expect(post).toEqual({
+      chosen: null,
+      cardIds: ["a", "b"],
+      prompt: { names: ["مربعات لاصقة 70×70 (ND-02)", "مربعات لاصقة 50×70"], chosen: null },
+      choose: { productIds: ["a", "b"], asked: 1 },
+    });
+  });
+
+  it("after it: that model alone, and no question", () => {
+    const post = postModels(ids, MODELS, [{ from: "customer", text: "نحب 50 على 70" }]);
+    expect(post).toMatchObject({ chosen: "b", cardIds: ["b"], prompt: { chosen: "مربعات لاصقة 50×70" }, choose: undefined });
   });
 });
