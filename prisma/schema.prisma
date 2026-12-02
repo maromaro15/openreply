@@ -1034,6 +1034,34 @@ model Product {
   category    String?
   /// Free text about the product, in the brand's words.
   description String?
+  /// The facts the catalog form asks for, one column each, as the form sends them: a known id
+  /// ("pvc", "linear_m") or what the shop owner typed. lib/catalog/facts.ts writes the description
+  /// lines the bot reads for them, and reads those lines back.
+  /// What the price is for: "piece", "sqm", "linear_m", "roll", "carton".
+  priceUnit      String?
+  /// A size is the number as typed ("3", "0,6") and its unit: "cm", "m", "mm".
+  lengthValue    String?
+  lengthUnit     String?
+  widthValue     String?
+  widthUnit      String?
+  thicknessValue String?
+  thicknessUnit  String?
+  material       String?
+  look           String[] @default([])
+  sellBy         String?
+  /// How much is in one unit sold ("10 حبات").
+  qtyPerUnit     String?
+  /// The team's to give: never shown to the bot. A plain number, like `price`.
+  wholesalePrice String?
+  wholesaleMin   String?
+  /// "in_stock", "low_stock", "out_of_stock", "on_order". `available` stays the yes or no.
+  availability   String?
+  /// Stands water, stands heat: "yes", "some", "no".
+  water          String?
+  heat           String?
+  warranty       String?
+  /// The form's "it has one colour only".
+  singleColour   Boolean  @default(false)
   /// How to install or use it.
   howToUse    String?
   /// { [ProductAttribute.key]: value }
