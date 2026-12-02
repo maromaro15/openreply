@@ -129,7 +129,7 @@ function dim(written: Written): Dim {
 }
 
 /** A card's size in centimetres, or null. */
-function cardCm(value: string | null, unit: string | null): number | null {
+export function cardCm(value: string | null, unit: string | null): number | null {
   const [read] = writtenNumbers([value ?? ""]);
   if (!read || !read.value) return null;
   const factor = unit === "m" ? 100 : unit === "cm" ? 1 : unit === "mm" ? 0.1 : null;

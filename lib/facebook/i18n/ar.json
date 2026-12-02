@@ -427,6 +427,8 @@
   "No active products yet.": "لا توجد منتجات نشطة بعد.",
   "Add products": "إضافة منتجات",
   "Product (optional)": "المنتج (اختياري)",
+  "Products (optional)": "المنتجات (اختياري)",
+  "One product per model the post shows. The bot reads their full cards; with several, it asks the buyer which one before any price.": "منتج لكل موديل يظهر في المنشور. يقرأ البوت بطاقاتها الكاملة، وإذا كانت أكثر من واحد يسأل الزبون عن الموديل قبل أي سعر.",
   "The bot reads this product's full card in the conversations of this campaign.": "يقرأ البوت البطاقة الكاملة لهذا المنتج في محادثات هذه الحملة.",
   "This brand has reached the number of products it can hold.": "بلغ هذا البراند الحد الأقصى لعدد المنتجات.",
   "Another product of this brand already has this code.": "منتج آخر في هذا البراند يحمل هذا الكود.",

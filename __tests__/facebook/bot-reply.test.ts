@@ -338,7 +338,7 @@ describe("the bot's reply", () => {
       addUtm: false,
     });
     await processBotReplyJob(job());
-    expect(db.facebookCampaign.findFirst).toHaveBeenCalledWith({ where: { id: "camp_1", workspaceId: "ws_a" } });
+    expect(db.facebookCampaign.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "camp_1", workspaceId: "ws_a" } }));
     expect(ai.generateJson.mock.calls[0][0].systemInstruction).toContain("Robe pour les fêtes");
   });
 });

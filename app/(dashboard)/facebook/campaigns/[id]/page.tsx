@@ -23,6 +23,8 @@ type StoredCampaign = {
   publicReplyMessages: string[];
   botContext: string | null;
   productId: string | null;
+  /** In order; absent from a server before the list. */
+  productIds?: string[];
   isActive: boolean;
 };
 
@@ -44,7 +46,7 @@ function toValues(campaign: StoredCampaign): CampaignFormValues {
     publicReplyEnabled: campaign.publicReplyEnabled,
     publicReplyText: campaign.publicReplyMessages.join("\n"),
     botContext: campaign.botContext ?? "",
-    productId: campaign.productId ?? "",
+    productIds: campaign.productIds ?? (campaign.productId ? [campaign.productId] : []),
     isActive: campaign.isActive,
   };
 }

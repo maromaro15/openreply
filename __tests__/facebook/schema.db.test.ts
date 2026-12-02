@@ -66,6 +66,8 @@ const NEW_TABLES = [
   "OwnerQuestionMessage",
   "OwnerQuestionWaiter",
   "SavedAnswer",
+  // A campaign's post with several models.
+  "FacebookCampaignProduct",
 ].sort();
 
 function readMigration(name: string): string {

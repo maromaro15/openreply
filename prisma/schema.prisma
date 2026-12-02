@@ -530,7 +530,8 @@ model FacebookCampaign {
   publicReplyMessages String[] @default([])
   /// What the campaign is about, given to the bot for conversations it starts.
   botContext          String?
-  /// The catalog product the campaign promotes: the bot gets its full card.
+  /// The first of `products`, kept in step with it until the release after
+  /// the one that added them, so the code before it can come back.
   productId           String?
   isActive            Boolean  @default(true)
   createdAt           DateTime @default(now())
@@ -539,10 +540,26 @@ model FacebookCampaign {
   page        FacebookPage         @relation(fields: [facebookPageId], references: [id], onDelete: Cascade)
   commentLogs FacebookCommentLog[]
   product     Product?             @relation(fields: [productId], references: [id], onDelete: SetNull)
+  /// The catalog products the post shows, one per model: the bot gets their full cards.
+  products    FacebookCampaignProduct[]
 
   @@index([workspaceId])
   @@index([facebookPageId, isActive])
   @@index([postId])
+}
+
+/// A model a campaign's post shows (docs/plan-calculator.md, section 7).
+model FacebookCampaignProduct {
+  campaignId String
+  productId  String
+  /// The order the brand picked them in.
+  position   Int    @default(0)
+
+  campaign FacebookCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  product  Product          @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([campaignId, productId])
+  @@index([productId])
 }
 
 enum FacebookCommentStatus {
@@ -1083,6 +1100,7 @@ model Product {
   related   ProductRelation[]  @relation("ProductRelationFrom")
   relatedBy ProductRelation[]  @relation("ProductRelationTo")
   campaigns FacebookCampaign[]
+  campaignLinks FacebookCampaignProduct[]
   suggestions KnowledgeSuggestion[]
 
   @@unique([workspaceId, codeKey])

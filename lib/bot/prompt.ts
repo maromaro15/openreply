@@ -62,6 +62,11 @@ export interface PromptInput {
   askShop?: { waitMessage: string; open: { question: string; about: string | null; waiting: boolean }[] };
   /** The calculator is on (./measure.ts): the model reads the buyer's sizes into `measure`, the code computes. */
   measure?: boolean;
+  /**
+   * The models the campaign's post shows, when more than one, and the one the
+   * buyer chose (the code decides it, lib/catalog/models.ts), or null.
+   */
+  models?: { names: string[]; chosen: string | null };
 }
 
 /**
@@ -120,17 +125,20 @@ const ASK_SHOP_SCHEMA = {
  * owner can be asked, and `measure` when the calculator is on. Both before
  * the reply: the model settles them before it writes.
  */
-export function botResponseSchema(input: Pick<PromptInput, "askShop" | "measure">): Record<string, unknown> {
-  if (!input.askShop && !input.measure) return BOT_RESPONSE_SCHEMA as unknown as Record<string, unknown>;
+export function botResponseSchema(input: Pick<PromptInput, "askShop" | "measure" | "models">): Record<string, unknown> {
+  const choose = Boolean(input.models && !input.models.chosen);
+  if (!input.askShop && !input.measure && !choose) return BOT_RESPONSE_SCHEMA as unknown as Record<string, unknown>;
   return {
     ...BOT_RESPONSE_SCHEMA,
     properties: {
       ...BOT_RESPONSE_SCHEMA.properties,
+      ...(choose ? { choose_model: CHOOSE_MODEL_SCHEMA } : {}),
       ...(input.askShop ? { ask_shop: ASK_SHOP_SCHEMA } : {}),
       ...(input.measure ? { measure: MEASURE_SCHEMA } : {}),
     },
     propertyOrdering: [
       "customer_state",
+      ...(choose ? ["choose_model"] : []),
       "handoff",
       "category",
       "reason",
@@ -141,6 +149,34 @@ export function botResponseSchema(input: Pick<PromptInput, "askShop" | "measure"
       "actions",
     ],
   };
+}
+
+/** Raised before any price, size or quantity of one of the post's models, until the buyer chose one. */
+const CHOOSE_MODEL_SCHEMA = {
+  type: "BOOLEAN",
+  description: "true when the customer asks about one model of the post (price, size, quantity, colours, an order) and has not said which one",
+} as const;
+
+/** The post's models: which one the buyer chose, or how to let them choose. */
+function modelsSection(models: NonNullable<PromptInput["models"]>): string {
+  const list = models.names.map((name) => `«${name.replace(/\s+/g, " ").trim()}»`).join("، ");
+  if (models.chosen) {
+    return section(
+      "THE POST'S MODELS",
+      [
+        `The post shows several models: ${list}. The customer chose «${models.chosen.replace(/\s+/g, " ").trim()}»: answer about that one.`,
+        "When the customer gave sizes, an area or a number of units before choosing and has not had the quantity and total yet, fill measure now for that model with those numbers.",
+      ].join("\n")
+    );
+  }
+  return section(
+    "THE POST'S MODELS",
+    [
+      `The post this customer came from shows several models: ${list}. The customer has not said which one they want.`,
+      "Before a price, a size, a quantity, the colours or an order for one of them, set choose_model to true and leave reply empty: the system shows the customer each model with its picture, size and price, and asks which one. Never pick one yourself, and never give one model's price as the post's price.",
+      "What is not about one model (delivery, payment, the shop) you answer as usual, with choose_model false.",
+    ].join("\n")
+  );
 }
 
 /** What the model does with a question it cannot answer, when the shop's owner can be asked. */
@@ -237,6 +273,7 @@ export function buildSystemInstruction(input: Omit<PromptInput, "history">): str
     if (input.campaign.landingUrl) lines.push(`Its product page: ${input.campaign.landingUrl}`);
     parts.push(section("WHERE THE CUSTOMER CAME FROM", lines.join("\n")));
   }
+  if (input.models) parts.push(modelsSection(input.models));
   if (input.order && goalCollectsOrder((input.persona ?? DEFAULT_PERSONA).goal) && input.order.fields.length > 0) {
     parts.push(formatOrderSection(input.order.fields, input.order.draft));
   }

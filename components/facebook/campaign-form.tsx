@@ -32,8 +32,8 @@ export type CampaignFormValues = {
   publicReplyEnabled: boolean;
   publicReplyText: string;
   botContext: string;
-  /** A product of the catalog, or "" for none. */
-  productId: string;
+  /** The catalog products the post shows, one per model; none is fine. */
+  productIds: string[];
   isActive: boolean;
 };
 
@@ -57,7 +57,7 @@ export function defaultCampaignValues(arabic: boolean): CampaignFormValues {
     publicReplyEnabled: false,
     publicReplyText: arabic ? "بعثنالك في الخاص 📩" : "Sent you a message 📩",
     botContext: "",
-    productId: "",
+    productIds: [],
     isActive: true,
   };
 }
@@ -110,10 +110,13 @@ export function toPayload(values: CampaignFormValues) {
     publicReplyEnabled: values.publicReplyEnabled,
     publicReplyMessages: values.publicReplyEnabled ? publicReplies(values) : [],
     botContext: values.botContext.trim() || null,
-    productId: values.productId || null,
+    productIds: values.productIds,
     isActive: values.isActive,
   };
 }
+
+/** As many models as the bot reads full cards (MAX_CAMPAIGN_PRODUCTS). */
+const MAX_MODELS = 8;
 
 const inputClass =
   "w-full rounded border border-border bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-accent/40";
@@ -397,12 +400,26 @@ export default function CampaignForm({
           </label>
           <div className="space-y-1">
             <label htmlFor="campaign-product" className="block text-sm font-semibold text-foreground">
-              {t("Product (optional)")}
+              {t("Products (optional)")}
             </label>
             <span className="block text-xs text-muted">
-              {t("The bot reads this product's full card in the conversations of this campaign.")}
+              {t("One product per model the post shows. The bot reads their full cards; with several, it asks the buyer which one before any price.")}
             </span>
-            <ProductSelect id="campaign-product" value={values.productId} onChange={(productId) => set("productId", productId)} className={inputClass} />
+            {/* One list per chosen model, then an empty one to add the next: "No product" takes one out. */}
+            {[...values.productIds, ...(values.productIds.length < MAX_MODELS ? [""] : [])].map((productId, index) => (
+              <ProductSelect
+                key={productId || "add"}
+                id={index === 0 ? "campaign-product" : undefined}
+                value={productId}
+                onChange={(chosen) => {
+                  const others = values.productIds.filter((id) => id !== productId && id !== chosen);
+                  const next = [...others];
+                  if (chosen) next.splice(Math.min(index, others.length), 0, chosen);
+                  set("productIds", next);
+                }}
+                className={inputClass}
+              />
+            ))}
           </div>
         </section>
       </div>

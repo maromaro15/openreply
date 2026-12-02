@@ -40,7 +40,7 @@ export const MEASURE_SCHEMA = {
 
 export const MEASURE_SECTION = `## QUANTITIES AND TOTALS
 The system computes how many units a customer needs and the total; you never do.
-- When the customer gives the sizes of their wall, floor or room, a length, an area or a number of units of ONE catalog product and wants to know how many they need or what it costs, fill measure: the product's exact catalog name, and each number exactly as the customer wrote it (digits, comma or point, and the unit if they wrote one). Never convert or compute. Set handoff to false and category to NONE, and leave reply empty, unless the customer also asked something else you can answer: then answer only that in reply. The system adds the quantity and the total after it.
+- When the customer gives the sizes of their wall, floor or room, a length, an area or a number of units of ONE catalog product and wants to know how many they need or what it costs, fill measure: the product's exact catalog name, and each number exactly as the customer wrote it (digits, comma or point, and the unit if they wrote one). Never convert or compute. Set handoff to false and category to NONE, and leave reply empty, unless the customer also asked something else you can answer: then answer only that in reply. The system writes the quantity and the total before it.
 - Sizes without the product: ask which product. A total without sizes: ask for the length and the width.
 - Never write a quantity, an area or a total yourself.
 - Large quantities for resale stay WHOLESALE_ORDER.`;
@@ -54,7 +54,7 @@ export type MeasureProduct = {
 };
 
 export type Measured =
-  /** The calculator's sentence or question, after what the model could answer of the rest. */
+  /** The calculator's sentence or question, before what the model could answer of the rest. */
   | { kind: "reply"; text: string; productId: string; quote: Quote }
   /** The card cannot say: the shop owner is asked about this product. */
   | { kind: "owner"; productId: string; productName: string; why: string }
@@ -78,6 +78,9 @@ export function readMeasure(output: unknown): (Measure & { product: string }) | 
 }
 
 const fold = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
+/** The model wrote this product's catalog name or its code. */
+export const namesProduct = (product: MeasureProduct, name: string) =>
+  fold(product.name) === fold(name) || (product.code !== null && normalizeCode(product.code) === normalizeCode(name));
 const sameCard = (a?: CalcCard, b?: CalcCard) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 /**
@@ -101,8 +104,7 @@ export function measureAnswer(
 ): Measured | null {
   const measure = readMeasure(output);
   if (!measure) return null;
-  const named = (product: MeasureProduct) =>
-    fold(product.name) === fold(measure.product) || (product.code !== null && normalizeCode(product.code) === normalizeCode(measure.product));
+  const named = (product: MeasureProduct) => namesProduct(product, measure.product);
   const shown = products.filter((product) => preferred.includes(product.id) && named(product));
   const matches = shown.length ? shown : products.filter(named);
   if (matches.length === 0) return null;
@@ -150,10 +152,14 @@ export function sizeAndPrice(card: CalcCard | undefined, french: boolean): strin
 export function chooseText(products: MeasureProduct[], { french, post }: { french: boolean; post: boolean }): string {
   const items = products.map((product) => {
     const details = sizeAndPrice(product.calc, french);
-    return details ? `${product.name} (${details})` : product.name;
+    const name = product.name.replace(/\s+/g, " ").trim();
+    return details ? `${name} (${details})` : name;
   });
   const count = products.length;
   if (french) return `Nous avons ${count} modèles ${post ? "dans cette publication" : "sous ce nom"} : ${items.join(" ; ")}. Lequel voulez-vous ?`;
   const models = count <= 10 ? "موديلات" : "موديل";
   return `عندنا ${count === 2 ? "زوج" : count} ${models} ${post ? "في هذا المنشور" : "بهذا الاسم"}: ${items.join("، و")}. أنهي تحب؟`;
 }
+
+/** The bot's own which-model question about a post, as chooseText writes it: counted before a person is called. */
+export const isPostChoice = (text: string) => /(في هذا المنشور|dans cette publication) ?:/.test(text);

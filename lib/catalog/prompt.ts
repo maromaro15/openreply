@@ -539,13 +539,13 @@ export function mentionedProductIds(products: CatalogProduct[], texts: string[])
 // ─── The cards and the section ──────────────────────────────────────────────
 
 /**
- * The products to show as full cards: the campaign's product, then the focus
+ * The products to show as full cards: the campaign's products, then the focus
  * ids (in the given order), then the mentioned ids; no duplicates, unknown
  * ids skipped, at most `max`.
  */
 export function selectCardProducts(
   products: CatalogProduct[],
-  ids: { campaignProductId?: string | null; focusIds?: string[]; mentionedIds?: string[] },
+  ids: { campaignProductId?: string | null; campaignProductIds?: string[]; focusIds?: string[]; mentionedIds?: string[] },
   max: number = DEFAULT_MAX_FULL_CARDS
 ): CatalogProduct[] {
   const limit = Number.isFinite(max) ? Math.max(0, Math.floor(max)) : DEFAULT_MAX_FULL_CARDS;
@@ -553,7 +553,7 @@ export function selectCardProducts(
   for (const product of products) if (!byId.has(product.id)) byId.set(product.id, product);
   const cards: CatalogProduct[] = [];
   const chosen = new Set<string>();
-  for (const id of [ids.campaignProductId, ...asArray(ids.focusIds), ...asArray(ids.mentionedIds)]) {
+  for (const id of [ids.campaignProductId, ...asArray(ids.campaignProductIds), ...asArray(ids.focusIds), ...asArray(ids.mentionedIds)]) {
     if (cards.length >= limit) break;
     const product = id ? byId.get(id) : undefined;
     if (!product || chosen.has(product.id)) continue;

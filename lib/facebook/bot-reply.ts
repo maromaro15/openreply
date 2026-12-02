@@ -45,7 +45,8 @@ import { isOrderReady } from "@/lib/bot/persona-store";
 import { photoQuestion, recognitionPromptLine, yesOrNo, type PhotoAnswer, type Recognition } from "@/lib/catalog/recognize";
 import { IMAGE, parseImageAnalysis, recognizedProductIds } from "./image-recognition";
 import { PICTURES, sendBotActions, sendChoiceCards, sendProductPicture } from "./bot-actions-send";
-import { sizeAndPrice } from "@/lib/bot/measure";
+import { isPostChoice, sizeAndPrice } from "@/lib/bot/measure";
+import { chosenModel } from "@/lib/catalog/models";
 import { ltrCodes } from "@/lib/catalog/bidi";
 import { loadCatalogForBot, rememberFocus } from "@/lib/catalog/bot";
 import {
@@ -210,6 +211,9 @@ function photoToAsk(photos: TurnPhoto[]): TurnPhoto | null {
 }
 
 /** The customer's last written message is in Latin letters: the bot's own words are in French. */
+/** A post's model as the prompt names it: two models may share a name, never a code. */
+const modelLabel = (model: { name: string; code: string | null }) => (model.code ? `${model.name} (${model.code})` : model.name);
+
 function writesFrench(messages: FacebookMessage[]): boolean {
   const last = [...messages].reverse().find((message) => message.direction === "INBOUND" && /\p{L}/u.test(message.text ?? ""));
   return !!last?.text && /\p{Script=Latin}/u.test(last.text) && !/\p{Script=Arabic}/u.test(last.text);
@@ -572,6 +576,7 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
     conversation.sourceCampaignId
       ? prisma.facebookCampaign.findFirst({
           where: { id: conversation.sourceCampaignId, workspaceId: conversation.workspaceId },
+          include: { products: { orderBy: { position: "asc" }, select: { productId: true } } },
         })
       : Promise.resolve(null),
     loadCatalogForBot(conversation.workspaceId),
@@ -614,10 +619,33 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
       ...mentionedProductIds(catalog.products, messages.map((message) => message.text)),
     ]),
   ].filter((id) => catalog.products.some((product) => product.id === id));
+  // The post's models, when the campaign shows several: the one the buyer
+  // chose, by the code (lib/catalog/models.ts), or none yet. A «نحب هذا» tap
+  // put its product first in the focus.
+  const models = (campaign?.products ?? []).flatMap(({ productId }) => catalog.products.filter((product) => product.id === productId));
+  const liked = pending.at(-1)?.text?.startsWith("👍") ? (conversation.focusProductIds[0] ?? null) : null;
+  // ponytail: the choice is read in the messages the bot reads back (BOT_HISTORY_MESSAGES); older, it is asked again.
+  const chosen =
+    models.length > 1
+      ? chosenModel(
+          models,
+          history
+            .filter((message) => message.direction === "INBOUND")
+            .map((message) => {
+              const analysis = parseImageAnalysis(message.imageAnalysis);
+              // A photo counts only when known for sure, not when it only looks like one.
+              const photoIds = analysis?.status === "DONE" && analysis.recognition.kind === "match" ? [analysis.recognition.productId] : [];
+              return { text: message.text ?? message.transcript ?? "", photoIds };
+            }),
+          liked
+        )
+      : null;
+  const picked = models.find((model) => model.id === chosen);
+  const postIds = models.length > 1 ? (chosen ? [chosen] : models.map((model) => model.id)) : [];
   const focus = await rememberFocus(conversation.id, mentioned, conversation.focusProductIds);
   const cards = selectCardProducts(
     catalog.products,
-    { campaignProductId: campaign?.productId ?? null, focusIds: focus, mentionedIds: mentioned },
+    { campaignProductId: models.length > 1 ? null : (campaign?.productId ?? null), campaignProductIds: postIds, focusIds: focus, mentionedIds: mentioned },
     getBotMaxFullCards()
   );
 
@@ -742,7 +770,29 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
     ...(ask ? { askShop: { waitMessage: ask.waitMessage, open } } : {}),
     // The buyer's sizes: the model reads them, the code computes (lib/catalog/calc.ts).
     measure: catalog.products.length > 0,
-  }, { calculator: { products: catalog.products, preferred: cards.map((card) => card.id), french: writesFrench(history) } });
+    ...(models.length > 1
+      ? {
+          models: {
+            names: models.map(modelLabel),
+            chosen: picked ? modelLabel(picked) : null,
+          },
+        }
+      : {}),
+  }, {
+    calculator: {
+      products: catalog.products,
+      preferred: chosen ? [chosen] : cards.map((card) => card.id),
+      french: writesFrench(history),
+      ...(models.length > 1 && !chosen
+        ? {
+            choose: {
+              productIds: models.map((model) => model.id),
+              asked: history.filter((message) => message.direction === "OUTBOUND" && isPostChoice(message.text ?? "")).length,
+            },
+          }
+        : {}),
+    },
+  });
   if (answer.error) console.warn(`[Facebook bot] ${conversationId}: ${answer.error}`);
   else console.log(`[Facebook bot] ${conversationId}: ${answer.model} answered, ${(answer.ms / 1000).toFixed(1)}s in all`);
   // The customer wrote again while the model was thinking: that message's own

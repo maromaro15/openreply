@@ -17,6 +17,7 @@ export const SYSTEM_REASONS = {
   receipt: "The customer sent a payment receipt.",
   orderProblem: "The customer's photo shows a problem with what they received.",
   photoUnknown: "The product in the customer's photos was not recognised, and no code was given.",
+  modelUnclear: "The customer did not say which of the post's models they mean.",
   audio: "The voice message could not be transcribed.",
   aiMissing: "The AI service is not configured (GOOGLE_API_KEY).",
   aiUnavailable: "The AI service did not answer.",

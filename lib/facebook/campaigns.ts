@@ -14,6 +14,9 @@ const httpUrl = z
   .url()
   .refine((value) => /^https?:\/\//i.test(value), "Use an http or https link.");
 
+/** The models one post can show: the bot's full cards are 8 at most. */
+export const MAX_CAMPAIGN_PRODUCTS = 8;
+
 export const campaignInputSchema = z
   .object({
     name: z.string().trim().min(1).max(100),
@@ -37,7 +40,9 @@ export const campaignInputSchema = z
     publicReplyEnabled: z.boolean().default(false),
     publicReplyMessages: z.array(z.string().trim().min(1).max(1000)).max(10).default([]),
     botContext: z.string().trim().max(2000).nullable().optional(),
-    /** A catalog product of this brand: the bot gets its full card. */
+    /** The catalog products of this brand the post shows, one per model: the bot gets their full cards. */
+    productIds: z.array(z.string().trim().min(1).max(64)).max(MAX_CAMPAIGN_PRODUCTS).optional(),
+    /** One product, as the form sent it before `productIds`. */
     productId: z.string().trim().max(64).nullable().optional(),
     isActive: z.boolean().default(true),
   })
@@ -54,6 +59,11 @@ export const campaignInputSchema = z
   });
 
 export type CampaignInput = z.output<typeof campaignInputSchema>;
+
+/** The campaign's products in order, without repeats; the old single field when the list is not sent. */
+export function campaignProductIds(input: Pick<CampaignInput, "productIds" | "productId">): string[] {
+  return [...new Set(input.productIds ?? (input.productId ? [input.productId] : []))];
+}
 
 /** Normalise validated input into the columns. */
 export function campaignData(input: CampaignInput) {
@@ -75,23 +85,24 @@ export function campaignData(input: CampaignInput) {
     publicReplyEnabled: input.publicReplyEnabled,
     publicReplyMessages: input.publicReplyEnabled ? input.publicReplyMessages : [],
     botContext: input.botContext?.trim() || null,
-    productId: input.productId || null,
+    // The first model, for the code before the list (docs/plan-calculator.md, section 13).
+    productId: campaignProductIds(input)[0] ?? null,
     isActive: input.isActive,
   };
 }
+
+/** The rows of the campaign's products, in the order given. */
+const productRows = (input: CampaignInput) => campaignProductIds(input).map((productId, position) => ({ productId, position }));
 
 /**
  * The product must be this brand's. Any status: a campaign keeps its product
  * when it is archived or back in draft (so the campaign can still be saved),
  * and the bot reads active products only.
  */
-export async function workspaceOwnsProduct(workspaceId: string, productId: string | null | undefined): Promise<boolean> {
-  if (!productId) return true;
-  const product = await prisma.product.findFirst({
-    where: { id: productId, workspaceId },
-    select: { id: true },
-  });
-  return Boolean(product);
+export async function workspaceOwnsProducts(workspaceId: string, productIds: string[]): Promise<boolean> {
+  if (productIds.length === 0) return true;
+  const found = await prisma.product.count({ where: { id: { in: productIds }, workspaceId } });
+  return found === new Set(productIds).size;
 }
 
 /** The Page must be this brand's and still connected. */
@@ -144,20 +155,31 @@ export async function listCampaigns(workspaceId: string) {
   return campaigns.map((campaign) => ({ ...campaign, stats: stats.get(campaign.id) ?? emptyStats() }));
 }
 
+/** The campaign, with `productIds`: its products in order. */
 export async function getCampaign(workspaceId: string, id: string) {
-  return prisma.facebookCampaign.findFirst({ where: { id, workspaceId } });
+  const campaign = await prisma.facebookCampaign.findFirst({
+    where: { id, workspaceId },
+    include: { products: { orderBy: { position: "asc" }, select: { productId: true } } },
+  });
+  if (!campaign) return null;
+  const { products, ...rest } = campaign;
+  // A campaign saved before it could have several keeps its one product in `productId`.
+  const productIds = products.length ? products.map((row) => row.productId) : rest.productId ? [rest.productId] : [];
+  return { ...rest, productIds };
 }
 
 export async function createCampaign(workspaceId: string, input: CampaignInput) {
-  return prisma.facebookCampaign.create({ data: { workspaceId, ...campaignData(input) } });
+  return prisma.facebookCampaign.create({ data: { workspaceId, ...campaignData(input), products: { create: productRows(input) } } });
 }
 
 export async function updateCampaign(workspaceId: string, id: string, input: CampaignInput) {
-  const result = await prisma.facebookCampaign.updateMany({
-    where: { id, workspaceId },
-    data: campaignData(input),
+  return prisma.$transaction(async (tx) => {
+    const result = await tx.facebookCampaign.updateMany({ where: { id, workspaceId }, data: campaignData(input) });
+    if (result.count !== 1) return false;
+    await tx.facebookCampaignProduct.deleteMany({ where: { campaignId: id } });
+    await tx.facebookCampaignProduct.createMany({ data: productRows(input).map((row) => ({ campaignId: id, ...row })) });
+    return true;
   });
-  return result.count === 1;
 }
 
 export async function setCampaignActive(workspaceId: string, id: string, isActive: boolean) {

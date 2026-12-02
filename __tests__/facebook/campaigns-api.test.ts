@@ -10,7 +10,9 @@ const state = vi.hoisted(() => ({
 }));
 const db = vi.hoisted(() => ({
   facebookPage: { findFirst: vi.fn() },
-  product: { findFirst: vi.fn() },
+  product: { count: vi.fn() },
+  facebookCampaignProduct: { deleteMany: vi.fn(), createMany: vi.fn() },
+  $transaction: vi.fn(),
   facebookCampaign: {
     create: vi.fn(),
     findFirst: vi.fn(),
@@ -58,7 +60,9 @@ beforeEach(() => {
   vi.clearAllMocks();
   state.context = { userId: "u", workspaceId: "ws_a", role: "ADMIN" };
   db.facebookPage.findFirst.mockResolvedValue({ id: "fp_1" });
-  db.product.findFirst.mockResolvedValue({ id: "prod_1" });
+  // As many of the brand's products as asked for.
+  db.product.count.mockImplementation(async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.filter((id) => id.startsWith("prod_")).length);
+  db.$transaction.mockImplementation(async (run: (tx: typeof db) => unknown) => run(db));
   db.facebookCampaign.create.mockImplementation(async ({ data }: { data: unknown }) => ({ id: "camp_1", ...(data as object) }));
   db.facebookCampaign.updateMany.mockResolvedValue({ count: 1 });
   db.facebookCampaign.deleteMany.mockResolvedValue({ count: 1 });
@@ -121,22 +125,34 @@ describe("creating a campaign", () => {
 
   it("ties the campaign to a product of the brand, or to none", async () => {
     await create(request(BASE, "POST", { ...valid, productId: "prod_1" }));
-    expect(db.product.findFirst).toHaveBeenCalledWith({ where: { id: "prod_1", workspaceId: "ws_a" }, select: { id: true } });
-    expect(db.facebookCampaign.create.mock.calls[0][0].data).toMatchObject({ productId: "prod_1" });
+    expect(db.product.count).toHaveBeenCalledWith({ where: { id: { in: ["prod_1"] }, workspaceId: "ws_a" } });
+    expect(db.facebookCampaign.create.mock.calls[0][0].data).toMatchObject({ productId: "prod_1", products: { create: [{ productId: "prod_1", position: 0 }] } });
 
     // No product (left out, null or "") is no lookup and no link.
     for (const productId of [undefined, null, ""]) {
-      db.product.findFirst.mockClear();
+      db.product.count.mockClear();
       db.facebookCampaign.create.mockClear();
       await create(request(BASE, "POST", { ...valid, productId }));
-      expect(db.product.findFirst).not.toHaveBeenCalled();
-      expect(db.facebookCampaign.create.mock.calls[0][0].data).toMatchObject({ productId: null });
+      expect(db.product.count).not.toHaveBeenCalled();
+      expect(db.facebookCampaign.create.mock.calls[0][0].data).toMatchObject({ productId: null, products: { create: [] } });
     }
   });
 
+  it("ties one post to several models, in order, the first kept as its product", async () => {
+    await create(request(BASE, "POST", { ...valid, productIds: ["prod_70x70", "prod_50x70", "prod_70x70"] }));
+    expect(db.product.count).toHaveBeenCalledWith({ where: { id: { in: ["prod_70x70", "prod_50x70"] }, workspaceId: "ws_a" } });
+    expect(db.facebookCampaign.create.mock.calls[0][0].data).toMatchObject({
+      productId: "prod_70x70",
+      products: { create: [{ productId: "prod_70x70", position: 0 }, { productId: "prod_50x70", position: 1 }] },
+    });
+    // One of them another brand's: nothing is saved.
+    db.facebookCampaign.create.mockClear();
+    expect((await create(request(BASE, "POST", { ...valid, productIds: ["prod_1", "other"] }))).status).toBe(400);
+    expect(db.facebookCampaign.create).not.toHaveBeenCalled();
+  });
+
   it("refuses a product of another brand", async () => {
-    db.product.findFirst.mockResolvedValue(null);
-    const response = await create(request(BASE, "POST", { ...valid, productId: "prod_other" }));
+    const response = await create(request(BASE, "POST", { ...valid, productId: "other" }));
     expect(response.status).toBe(400);
     expect((await response.json()).error).toBe("Choose a product of this brand.");
     expect(db.facebookCampaign.create).not.toHaveBeenCalled();
@@ -165,12 +181,19 @@ describe("listing and changing campaigns", () => {
   });
 
   it("keeps or changes the product on a replace, within the brand", async () => {
-    await patch(request(`${BASE}/camp_1`, "PATCH", { ...valid, productId: "prod_1" }), params("camp_1"));
-    expect(db.facebookCampaign.updateMany.mock.calls[0][0].data).toMatchObject({ productId: "prod_1" });
+    await patch(request(`${BASE}/camp_1`, "PATCH", { ...valid, productIds: ["prod_2", "prod_1"] }), params("camp_1"));
+    expect(db.facebookCampaign.updateMany.mock.calls[0][0].data).toMatchObject({ productId: "prod_2" });
+    // The list is replaced as a whole, in the same transaction.
+    expect(db.facebookCampaignProduct.deleteMany).toHaveBeenCalledWith({ where: { campaignId: "camp_1" } });
+    expect(db.facebookCampaignProduct.createMany).toHaveBeenCalledWith({
+      data: [
+        { campaignId: "camp_1", productId: "prod_2", position: 0 },
+        { campaignId: "camp_1", productId: "prod_1", position: 1 },
+      ],
+    });
 
-    db.product.findFirst.mockResolvedValue(null);
     db.facebookCampaign.updateMany.mockClear();
-    expect((await patch(request(`${BASE}/camp_1`, "PATCH", { ...valid, productId: "prod_other" }), params("camp_1"))).status).toBe(400);
+    expect((await patch(request(`${BASE}/camp_1`, "PATCH", { ...valid, productId: "other" }), params("camp_1"))).status).toBe(400);
     expect(db.facebookCampaign.updateMany).not.toHaveBeenCalled();
   });
 

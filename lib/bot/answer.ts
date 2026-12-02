@@ -9,7 +9,7 @@ import { getGeminiChatModel, getGeminiFallbackModel, getGoogleApiKey } from "@/l
 import { GeminiError, generateJson, type GenerateOptions } from "@/lib/ai/gemini";
 import { decide, readCustomer, SYSTEM_REASONS, type BotDecision } from "./classify";
 import { checkReply, type GuardSources } from "./guard";
-import { chooseText, measureAnswer, type Measured, type MeasureProduct } from "./measure";
+import { chooseText, measureAnswer, namesProduct, readMeasure, type Measured, type MeasureProduct } from "./measure";
 import { knowledgeTexts } from "./knowledge";
 import type { CustomerStateValue } from "./persona";
 import { botResponseSchema, buildBotRequest, guardSources, type PromptInput } from "./prompt";
@@ -51,25 +51,64 @@ export type Calculator = {
   preferred?: string[];
   /** The buyer writes French: the fixed sentences are in French. */
   french: boolean;
+  /**
+   * The post's models, before the buyer chose one (lib/catalog/models.ts):
+   * which one is asked before any price, `asked` times so far.
+   */
+  choose?: { productIds: string[]; asked: number };
 };
 
 /** Categories the calculator never overrides: a person must answer them. */
 const KEPT_HANDOFFS = new Set(["WHOLESALE_ORDER", "COMPLAINT", "OTHER"]);
 
 /**
- * The answer when the model gave a `measure`: the code's sentence after what
+ * The answer when the model gave a `measure`: the code's sentence, then what
  * the model could answer of the rest (passed by the guard), or the owner
  * asked about the card. Null: no measure, or a handoff that must stand.
  */
+const record = (data: unknown) => (data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : {});
+
+/** What the model answered of the rest, kept before the code's sentence: without a digit, and passed by the guard. */
+function keptWords(output: Record<string, unknown>, sources: GuardSources): string {
+  const said = typeof output.reply === "string" ? output.reply.trim() : "";
+  // Without a digit: a count or a price of its own beside the code's could contradict it.
+  return said && !/\p{Nd}/u.test(said) && !checkReply(said, sources) ? said : "";
+}
+
+/**
+ * Before the buyer chose one of the post's models: which one, in the code's
+ * words, when the model raised choose_model, measured one of them, or wrote
+ * one of their prices (decision 10). Asked twice already: a person answers.
+ */
+function postChoice(data: unknown, calculator: Calculator, sources: GuardSources) {
+  const choose = calculator.choose;
+  if (!choose) return null;
+  const output = record(data);
+  if (output.handoff === true && KEPT_HANDOFFS.has(String(output.category))) return null;
+  const models = choose.productIds.flatMap((id) => calculator.products.filter((product) => product.id === id));
+  const measured = readMeasure(data)?.product;
+  const said = typeof output.reply === "string" ? output.reply : "";
+  const numbers = said.match(/\d[\d\s.,]*\d|\d/g)?.map((number) => number.replace(/\D/g, "")) ?? [];
+  const priced = models.some((model) => model.calc?.price && numbers.includes(model.calc.price.replace(/\D/g, "")));
+  if (output.choose_model !== true && !priced && !(measured && models.some((model) => namesProduct(model, measured)))) return null;
+  if (choose.asked >= 2) {
+    const decision: BotDecision = { kind: "handoff", category: "OTHER", reason: SYSTEM_REASONS.modelUnclear, source: "system" };
+    return { decision, modelOutput: data };
+  }
+  const kept = keptWords(output, sources);
+  const text = [kept, chooseText(models, { french: calculator.french, post: true })].filter(Boolean).join("\n");
+  const measuredChoice: Measured = { kind: "choose", productIds: models.map((model) => model.id) };
+  return { decision: { kind: "reply", text } as BotDecision, measured: measuredChoice, modelOutput: data };
+}
+
 function measuredAnswer(data: unknown, calculator: Calculator, input: PromptInput, sources: GuardSources) {
-  const output = data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : {};
+  const output = record(data);
   if (output.handoff === true && KEPT_HANDOFFS.has(String(output.category))) return null;
   const measured = measureAnswer(data, { ...calculator, heard: input.history.map((message) => message.text) });
   if (!measured) return null;
-  const said = typeof output.reply === "string" ? output.reply.trim() : "";
-  // Without a digit: a count of its own beside the code's could contradict it.
-  const kept = said && !/\p{Nd}/u.test(said) && !checkReply(said, sources) ? said : "";
-  const reply = (text: string): BotDecision => ({ kind: "reply", text: [kept, text].filter(Boolean).join("\n") });
+  const kept = keptWords(output, sources);
+  // The code's sentence first: the model's words after it often end with a question.
+  const reply = (text: string): BotDecision => ({ kind: "reply", text: [text, kept].filter(Boolean).join("\n") });
   if (measured.kind === "reply") return { decision: reply(measured.text), measured, modelOutput: data };
   if (measured.kind === "choose") {
     const products = measured.productIds.flatMap((id) => calculator.products.filter((product) => product.id === id));
@@ -164,6 +203,13 @@ export async function answerCustomer(
   try {
     const first = await generateChat(generate, options);
     const data = correctedOutput(first.data, input);
+    // Which of the post's models, before any price or total of one of them.
+    const chose = calculator ? postChoice(data, calculator, sources) : null;
+    if (chose) {
+      // No pictures of the model's own: the models' cards follow the question.
+      const read = { ...readCustomer(data), actions: [] };
+      return { ...chose, ...read, error: null, attempts: 1, model: first.model, ms: Date.now() - started };
+    }
     // The buyer's sizes: the code computes and writes, the model's own reply is only what it adds.
     const measured = calculator && input.measure ? measuredAnswer(data, calculator, input, sources) : null;
     if (measured) {
