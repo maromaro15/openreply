@@ -1,12 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { completeness, hasEssential, missingEssentials, type Essential } from "@/lib/catalog/intake/client/completeness";
 import { settleField } from "@/lib/catalog/intake/client/shared";
 import { blankProduct, cardOf, duplicateProduct, isUnsaved, removeProduct, restoreProduct, trashBlobs, updateProduct } from "@/lib/catalog/intake/client/state";
 import type { CardData, Dim, PhoneProduct } from "@/lib/catalog/intake/client/types";
 import { nameKey } from "@/lib/catalog/codes";
-import { INTAKE_LIMITS, PRICE_UNITS, sizeAsked } from "@/lib/catalog/intake/schema";
+import { PRICE_UNITS, sizeAsked } from "@/lib/catalog/intake/schema";
 import { ColoursField } from "./colours-field";
 import { ExtraSections } from "./extra-sections";
 import { DimField, FieldCard, Hint, Label, NumberField, SelectField, Seg, TextField, type Mark } from "./fields";
@@ -56,6 +56,7 @@ export function ProductEditor({
   onClose,
   onOpen,
   onOpenStudio,
+  panel,
 }: {
   product: PhoneProduct;
   /** The next product that still lacks essentials, or null. */
@@ -63,8 +64,10 @@ export function ProductEditor({
   onClose: () => void;
   onOpen: (id: string) => void;
   onOpenStudio: (index: number) => void;
+  /** Opened from the dashboard: what it shows above and under the form's own fields, its own buttons, and how it deletes. */
+  panel?: { top?: ReactNode; extra: ReactNode; footer: ReactNode; onDelete?: () => void };
 }) {
-  const { t, opt, store, shared, toast } = useForm();
+  const { t, opt, store, shared, toast, limits } = useForm();
   const [sure, setSure] = useState(false);
   const p = product;
   const sync = p.sync;
@@ -116,6 +119,7 @@ export function ProductEditor({
       setTimeout(() => setSure(false), 3500);
       return;
     }
+    if (panel) return panel.onDelete?.();
     if (shared.mode === "on" && sync) {
       // The list's own copy goes first: a card the server keeps would come back at the next read.
       const onServer = sync.v > 0 && (held ? sync.sentV === null : true);
@@ -163,7 +167,7 @@ export function ProductEditor({
         run: () =>
           store.update((s) => {
             const cur = s.items.find((x) => x.id === p.id);
-            if (!cur || cur.photos.includes(gone) || cur.photos.length >= INTAKE_LIMITS.photosPerProduct) return s;
+            if (!cur || cur.photos.includes(gone) || cur.photos.length >= limits.photosPerProduct) return s;
             const photos = [...cur.photos];
             photos.splice(Math.min(i, photos.length), 0, gone);
             return updateProduct(s, p.id, { photos });
@@ -180,7 +184,8 @@ export function ProductEditor({
   const sizeMark: Mark = asked === "optional" ? "optional" : asked === "width" ? mark(p, "width") : mark(p, "length", "width");
 
   return (
-    <Sheet labelledBy="ci-ed-t" zIndex={30} onEscape={onClose} className="ci-ed">
+    // In the dashboard the sheet is the whole page: Escape must not leave it with unsaved changes.
+    <Sheet labelledBy="ci-ed-t" zIndex={30} onEscape={panel ? () => {} : onClose} history={!panel} className="ci-ed">
       <header className="ci-sh">
         <button type="button" className="ci-rb" onClick={onClose} aria-label={t("ed.back")}>
           <Icon name="back" flip />
@@ -198,6 +203,7 @@ export function ProductEditor({
 
       <div className="ci-sb">
         <div className="ci-wrap">
+          {panel?.top}
           {Object.entries(sync?.mine ?? {}).map(([key, value]) => {
             const field = key as keyof CardData;
             return (
@@ -271,12 +277,12 @@ export function ProductEditor({
             </FieldCard>
 
             <FieldCard icon="camera" label={t("f.photos")} mark={mark(p, "photos")} labelId="ci-l-photos">
-              <Hint>{t("f.photos.hint", { max: INTAKE_LIMITS.photosPerProduct })}</Hint>
+              <Hint>{t(limits.photosPerProduct > 10 ? "f.photos.hintMany" : "f.photos.hint", { max: limits.photosPerProduct })}</Hint>
               <PhotoGrid
                 ids={p.photos}
-                max={INTAKE_LIMITS.photosPerProduct}
+                max={limits.photosPerProduct}
                 showMain
-                onAdd={(got) => store.update((s) => updateProduct(s, p.id, { photos: [...(s.items.find((x) => x.id === p.id)?.photos ?? []), ...got].slice(0, INTAKE_LIMITS.photosPerProduct) }))}
+                onAdd={(got) => store.update((s) => updateProduct(s, p.id, { photos: [...(s.items.find((x) => x.id === p.id)?.photos ?? []), ...got].slice(0, limits.photosPerProduct) }))}
                 onRemove={removePhoto}
               />
             </FieldCard>
@@ -331,13 +337,16 @@ export function ProductEditor({
           </div>
 
           <ExtraSections product={p} set={set} />
+          {panel?.extra}
 
           <div className="ci-edact">
-            <button type="button" className="ci-btn" onClick={dup}>
-              <Icon name="copy" />
-              {t("ed.dup")}
-            </button>
-            {(!held || canDiscard) && (
+            {!panel && (
+              <button type="button" className="ci-btn" onClick={dup}>
+                <Icon name="copy" />
+                {t("ed.dup")}
+              </button>
+            )}
+            {(panel ? panel.onDelete : !held || canDiscard) && (
               <button type="button" className="ci-btn ci-danger" onClick={() => void del()}>
                 <Icon name="trash" />
                 {sure ? t("ed.delSure") : t(held ? "ed.discard" : "ed.del")}
@@ -349,19 +358,25 @@ export function ProductEditor({
       </div>
 
       <footer className="ci-sf">
-        <button type="button" className="ci-btn" onClick={onClose}>
-          {t("ed.prev")}
-        </button>
-        <button type="button" className="ci-cta" onClick={next}>
-          {nextIncomplete ? (
-            <>
-              {t("ed.next")}
-              <small>{nextIncomplete.name.trim() || t("card.unnamed")}</small>
-            </>
-          ) : (
-            t("ed.nextDone")
-          )}
-        </button>
+        {panel ? (
+          panel.footer
+        ) : (
+          <>
+            <button type="button" className="ci-btn" onClick={onClose}>
+              {t("ed.prev")}
+            </button>
+            <button type="button" className="ci-cta" onClick={next}>
+              {nextIncomplete ? (
+                <>
+                  {t("ed.next")}
+                  <small>{nextIncomplete.name.trim() || t("card.unnamed")}</small>
+                </>
+              ) : (
+                t("ed.nextDone")
+              )}
+            </button>
+          </>
+        )}
       </footer>
     </Sheet>
   );

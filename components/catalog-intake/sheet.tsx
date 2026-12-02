@@ -15,12 +15,15 @@ export function Sheet({
   onEscape,
   className = "",
   zIndex,
+  history = true,
   children,
 }: {
   labelledBy: string;
   onEscape: () => void;
   className?: string;
   zIndex: number;
+  /** false: the sheet is the page itself (the dashboard's form), so "back" leaves the page as it would any other. */
+  history?: boolean;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -44,7 +47,7 @@ export function Sheet({
   useEffect(() => {
     close.current = onEscape;
   });
-  useEffect(() => registerSheet({ close: () => close.current() }), []);
+  useEffect(() => (history ? registerSheet({ close: () => close.current() }) : undefined), [history]);
 
   // On a phone the keyboard may cover the field being typed in: bring it into view.
   const onFocus = (e: FocusEvent<HTMLDivElement>) => {

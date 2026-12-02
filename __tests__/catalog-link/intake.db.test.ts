@@ -463,7 +463,8 @@ describe.skipIf(!databaseUrl)("The catalog link on PostgreSQL", () => {
         available: true,
       });
       expect(first.sourceRef).toMatch(/^catalog:[^:]+:aaaaaa$/);
-      expect(first.attributes).toEqual({ [Object.keys(first.attributes as object)[0]]: "300-cm x 106-cm" });
+      // The size has its own fields: the brand's attribute named like it is no longer filled from the link.
+      expect(first.attributes).toEqual({});
       // The facts are the card's own fields; the description keeps the shop owner's free text only (none here).
       expect(first).toMatchObject({
         description: null,
@@ -817,10 +818,12 @@ describe.skipIf(!databaseUrl)("The catalog link on PostgreSQL", () => {
         isRevision: false,
         approved: null,
         objections: [{ question: "q?", answer: "yes" }],
-        attributes: [{ label: "الطول", value: "300-cm" }],
+        // The size is a fact of the card, not a value of the brand's attribute of that name.
+        attributes: [],
         mainImageUrl: `/api/public/media/${p}`,
         sourceNote: { sentence: "من رابط الكاتالوج", clash: null },
       });
+      expect(first.description).toContain("المقاس: 3 متر");
       expect(first.images).toHaveLength(2);
       expect(first.images.find((image) => image.variantId)!.url).toBe(`/api/public/media/${c}`);
       expect(first.variants).toEqual([

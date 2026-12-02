@@ -22,7 +22,8 @@ export default async function DashboardLayout({
   const session = await auth();
 
   if (!session?.user?.id) {
-    redirect("/login");
+    // "expired": the proxy sends /login back here whenever a session cookie is present, even a dead one.
+    redirect("/login?expired=1");
   }
 
   // Still runs first: it accepts pending invitations and creates the first

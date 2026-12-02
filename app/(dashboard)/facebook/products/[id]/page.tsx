@@ -4,15 +4,17 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import DraftActions from "@/components/facebook/draft-actions";
-import ProductEditor, { type ProductDetail, type TemplateAttribute } from "@/components/facebook/product-editor";
+import PanelForm, { type TemplateAttribute } from "@/components/catalog-intake/panel-form";
+import type { PanelForm as Loaded } from "@/lib/catalog/intake/panel";
+import type { ProductDetail } from "@/lib/catalog/products";
 import { useFbI18n } from "@/lib/facebook/i18n/client";
 
-type Loaded = { role: string; product: ProductDetail; attributes: TemplateAttribute[] };
+type Page = { role: string; product: ProductDetail; form: Loaded; attributes: TemplateAttribute[] };
 
 export default function ProductPage() {
   const { id } = useParams<{ id: string }>();
   const { t } = useFbI18n();
-  const [data, setData] = useState<Loaded | null>(null);
+  const [data, setData] = useState<Page | null>(null);
   const [missing, setMissing] = useState(false);
   // Bumped when a draft is approved: the card is read again, as an active one.
   const [version, setVersion] = useState(0);
@@ -29,6 +31,7 @@ export default function ProductPage() {
           setData({
             role: productPayload.data.role,
             product: productPayload.data.product,
+            form: productPayload.data.form,
             attributes: attributesPayload.data.attributes,
           });
         } else setMissing(true);
@@ -53,18 +56,19 @@ export default function ProductPage() {
   }
   if (!data) return <div className="panel h-64 rounded" />;
   const canEdit = data.role === "OWNER" || data.role === "ADMIN";
+  // The catalog link's own form, with the draft's banner above it. Opening another product starts a fresh form.
   return (
-    <div className="space-y-4">
-      {data.product.status === "DRAFT" && (
-        <DraftActions productId={data.product.id} canEdit={canEdit} onApproved={() => setVersion((current) => current + 1)} />
-      )}
-      <ProductEditor
-        // Opening another product from here (an alternative) starts a fresh form.
-        key={`${data.product.id}:${version}`}
-        product={data.product}
-        template={data.attributes}
-        canEdit={canEdit}
-      />
-    </div>
+    <PanelForm
+      key={`${data.product.id}:${version}`}
+      product={data.product}
+      form={data.form}
+      template={data.attributes}
+      canEdit={canEdit}
+      top={
+        data.product.status === "DRAFT" ? (
+          <DraftActions productId={data.product.id} canEdit={canEdit} onApproved={() => setVersion((current) => current + 1)} />
+        ) : undefined
+      }
+    />
   );
 }

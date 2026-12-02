@@ -49,6 +49,18 @@ const options = z
   .max(MAX_ATTRIBUTE_OPTIONS)
   .refine((values) => new Set(values.map(foldCase)).size === values.length, "Each option must be different.");
 
+/**
+ * What the product form already asks, in the three languages of the screens.
+ * An attribute of the same name would be a second place for the same fact.
+ */
+const FORM_FIELDS = new Set(
+  ["السمك", "سمك", "المادة", "مادة", "الطول", "طول", "العرض", "عرض", "الضمان", "ضمان"].concat(
+    ["thickness", "material", "length", "width", "warranty", "épaisseur", "matière", "longueur", "largeur", "garantie"]
+  )
+);
+
+export const isFormField = (name: string): boolean => FORM_FIELDS.has(foldCase(name.trim()));
+
 export const attributeInputSchema = z
   .object({
     label,
@@ -57,6 +69,10 @@ export const attributeInputSchema = z
     options: options.default([]),
   })
   .superRefine((value, ctx) => {
+    // Only a new attribute: one a brand already has keeps working.
+    if (isFormField(value.label)) {
+      ctx.addIssue({ code: "custom", path: ["label"], message: "The product form already asks this (size, thickness, material, warranty). Fill it in the product." });
+    }
     if (value.type === "CHOICE" && value.options.length < MIN_CHOICE_OPTIONS) {
       ctx.addIssue({ code: "custom", path: ["options"], message: "A list needs at least two options." });
     }

@@ -2,7 +2,7 @@
 
 /**
  * The brand's own product attributes: the fields every product card of this
- * brand gets (thickness, material, size…), named the way its customers say
+ * brand gets (clothing size, capacity, finish…), named the way its customers say
  * them. Owners and admins edit; members read.
  */
 import { useEffect, useState } from "react";
@@ -98,7 +98,7 @@ function AttributeForm({
             onChange={(event) => setDraft({ ...draft, label: event.target.value })}
             maxLength={60}
             dir="auto"
-            placeholder={t("Thickness, material, size…")}
+            placeholder={t("Clothing size, capacity, finish…")}
             className={inputClass}
           />
         </label>

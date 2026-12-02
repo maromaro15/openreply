@@ -5,7 +5,6 @@ import { parseColourPaste } from "@/lib/catalog/intake/client/codes";
 import { safeHex } from "@/lib/catalog/intake/client/colour";
 import { randomId } from "@/lib/catalog/intake/client/ids";
 import type { PhoneColour, PhoneProduct } from "@/lib/catalog/intake/client/types";
-import { INTAKE_LIMITS } from "@/lib/catalog/intake/schema";
 import { useForm } from "./form-context";
 import { Icon } from "./icons";
 import { PhotoThumb } from "./photos";
@@ -22,11 +21,11 @@ export function ColoursField({
   onOpenStudio: (index: number) => void;
   labelledBy: string;
 }) {
-  const { t, toast } = useForm();
+  const { t, toast, limits } = useForm();
   const [paste, setPaste] = useState(false);
   const [text, setText] = useState("");
   const colours = product.colours;
-  const atLimit = colours.length >= INTAKE_LIMITS.coloursPerProduct;
+  const atLimit = colours.length >= limits.coloursPerProduct;
 
   const convert = () => {
     const parsed = parseColourPaste(text);
@@ -41,7 +40,7 @@ export function ColoursField({
           hit.name = name;
           updated++;
         }
-      } else if (next.length < INTAKE_LIMITS.coloursPerProduct) {
+      } else if (next.length < limits.coloursPerProduct) {
         next.push({ id: randomId(), code, name, hex: "", swatch: "", photos: [] });
         added++;
       }

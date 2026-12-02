@@ -31,6 +31,8 @@ const lib = vi.hoisted(() => ({
   deleteProductImage: vi.fn(),
 }));
 const db = vi.hoisted(() => ({ productImage: { findUnique: vi.fn() } }));
+/** What saves the dashboard's form: it has its own tests on Postgres (catalog-link/panel.db.test.ts). */
+const panel = vi.hoisted(() => ({ savePanel: vi.fn(), panelForm: vi.fn() }));
 
 vi.mock("@/lib/workspace-access", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/workspace-access")>()),
@@ -51,6 +53,11 @@ vi.mock("@/lib/catalog/products", async (importOriginal) => {
     convertKnowledgeProduct: lib.convertKnowledgeProduct,
   };
 });
+vi.mock("@/lib/catalog/intake/panel", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/catalog/intake/panel")>()),
+  savePanel: panel.savePanel,
+  panelForm: panel.panelForm,
+}));
 vi.mock("@/lib/catalog/attributes", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../lib/catalog/attributes")>();
   return {
@@ -100,13 +107,15 @@ function as(role: "OWNER" | "ADMIN" | "MEMBER" | null) {
 }
 
 const PRODUCT = { id: "prod_1", name: "Wallpaper", code: "WP-12", status: "ACTIVE" };
+/** What the dashboard's form sends: the form's own fields, and what the dashboard keeps beside them. */
 const CARD = {
-  name: "Wallpaper 3D",
+  form: { clientId: "abc123", name: "Wallpaper 3D", photos: [], price: "1200", colours: [{ code: "12-1", name: "Blanc" }] },
+  status: "ACTIVE",
   code: "WP-12",
-  price: "1200 DA",
-  attributes: { thickness: "3" },
-  variants: [{ code: "12-1", name: "Blanc" }],
+  attributes: { finish: "Mat" },
+  colours: [{ price: "1300", available: false }],
 };
+const FORM = { card: { id: "abc123", name: "Wallpaper" }, left: { price: "", howToUse: "" } };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -114,6 +123,8 @@ beforeEach(() => {
   as("ADMIN");
   lib.listProducts.mockResolvedValue({ products: [PRODUCT], nextCursor: null });
   lib.getProduct.mockResolvedValue(PRODUCT);
+  panel.savePanel.mockResolvedValue({ ok: true, product: PRODUCT });
+  panel.panelForm.mockResolvedValue(FORM);
   lib.createProduct.mockResolvedValue({ ok: true, product: PRODUCT });
   lib.updateProduct.mockResolvedValue({ ok: true, product: PRODUCT });
   lib.setProductStatus.mockResolvedValue(true);
@@ -173,8 +184,7 @@ describe("creating and changing a product", () => {
     expect((await updateRoute(request(`${BASE}/products/prod_1`, "PUT", CARD), params("prod_1"))).status).toBe(403);
     expect((await statusRoute(request(`${BASE}/products/prod_1`, "PATCH", { status: "ARCHIVED" }), params("prod_1"))).status).toBe(403);
     expect((await deleteRoute(request(`${BASE}/products/prod_1`, "DELETE"), params("prod_1"))).status).toBe(403);
-    expect(lib.createProduct).not.toHaveBeenCalled();
-    expect(lib.updateProduct).not.toHaveBeenCalled();
+    expect(panel.savePanel).not.toHaveBeenCalled();
     expect(lib.setProductStatus).not.toHaveBeenCalled();
     expect(lib.deleteProduct).not.toHaveBeenCalled();
   });
@@ -182,27 +192,50 @@ describe("creating and changing a product", () => {
   it("refuses a request from another site", async () => {
     const response = await createRoute(request(`${BASE}/products`, "POST", CARD, "https://evil.example"));
     expect(response.status).toBe(403);
-    expect(lib.createProduct).not.toHaveBeenCalled();
+    expect(panel.savePanel).not.toHaveBeenCalled();
   });
 
-  it("creates a validated card in the active brand", async () => {
+  it("creates the validated form in the active brand, and answers with the card and its form", async () => {
     const response = await createRoute(request(`${BASE}/products`, "POST", CARD));
     expect(response.status).toBe(201);
-    expect((await response.json()).data.product).toEqual(PRODUCT);
-    const [workspaceId, input] = lib.createProduct.mock.calls[0];
-    expect(workspaceId).toBe("ws_a");
-    expect(input).toMatchObject({ name: "Wallpaper 3D", code: "WP-12", status: "ACTIVE", available: true });
+    expect((await response.json()).data).toEqual({ product: PRODUCT, form: FORM });
+    const [workspaceId, productId, save] = panel.savePanel.mock.calls[0];
+    expect([workspaceId, productId]).toEqual(["ws_a", null]);
+    expect(save).toMatchObject({
+      form: { name: "Wallpaper 3D", price: "1200", singleColour: false, colours: [{ code: "12-1", name: "Blanc", photos: [] }] },
+      status: "ACTIVE",
+      code: "WP-12",
+      howToUse: null,
+      related: [],
+      colours: [{ price: "1300", available: false }],
+    });
   });
 
-  it("refuses an invalid card before the library sees it", async () => {
-    for (const card of [{ ...CARD, name: "" }, { ...CARD, landingUrl: "javascript:alert(1)" }, null]) {
-      expect((await createRoute(request(`${BASE}/products`, "POST", card))).status).toBe(400);
+  it("refuses an invalid form before anything is saved", async () => {
+    const bodies = [
+      { ...CARD, form: { ...CARD.form, name: "" } },
+      { ...CARD, form: { ...CARD.form, photos: ["not-a-photo-id"] } },
+      { ...CARD, status: "DELETED" },
+      // The old editor's body: a card, not a form.
+      { name: "Wallpaper 3D", code: "WP-12", price: "1200 DA" },
+      null,
+    ];
+    for (const body of bodies) {
+      expect((await createRoute(request(`${BASE}/products`, "POST", body))).status).toBe(400);
     }
-    expect(lib.createProduct).not.toHaveBeenCalled();
+    expect(panel.savePanel).not.toHaveBeenCalled();
+  });
+
+  it("says what the form itself refuses, in words the screens translate", async () => {
+    panel.savePanel.mockResolvedValue({ ok: false, error: "invalid", detail: "Use an http or https link." });
+    const response = await createRoute(request(`${BASE}/products`, "POST", CARD));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ success: false, error: "Use an http or https link." });
+    expect(Object.keys(ar)).toContain("Use an http or https link.");
   });
 
   it.each(Object.entries(PRODUCT_ERRORS))("answers %s with its status, code and translatable message", async (code, failure) => {
-    lib.createProduct.mockResolvedValue({ ok: false, error: code, detail: "Thickness" });
+    panel.savePanel.mockResolvedValue({ ok: false, error: code, detail: "Thickness" });
     const response = await createRoute(request(`${BASE}/products`, "POST", CARD));
     expect(response.status).toBe(failure.status);
     expect(await response.json()).toEqual({ success: false, code, error: failure.message, detail: "Thickness" });
@@ -211,8 +244,8 @@ describe("creating and changing a product", () => {
 
   it("replaces a card, and answers an unknown one with 404", async () => {
     expect((await updateRoute(request(`${BASE}/products/prod_1`, "PUT", CARD), params("prod_1"))).status).toBe(200);
-    expect(lib.updateProduct.mock.calls[0].slice(0, 2)).toEqual(["ws_a", "prod_1"]);
-    lib.updateProduct.mockResolvedValue({ ok: false, error: "not_found" });
+    expect(panel.savePanel.mock.calls[0].slice(0, 2)).toEqual(["ws_a", "prod_1"]);
+    panel.savePanel.mockResolvedValue({ ok: false, error: "not_found" });
     expect((await updateRoute(request(`${BASE}/products/prod_x`, "PUT", CARD), params("prod_x"))).status).toBe(404);
   });
 
@@ -229,8 +262,9 @@ describe("creating and changing a product", () => {
   it("reads and deletes within the brand", async () => {
     as("MEMBER");
     const body = await (await getRoute(request(`${BASE}/products/prod_1`), params("prod_1"))).json();
-    expect(body.data).toEqual({ role: "MEMBER", product: PRODUCT });
+    expect(body.data).toEqual({ role: "MEMBER", product: PRODUCT, form: FORM });
     expect(lib.getProduct).toHaveBeenCalledWith("ws_a", "prod_1");
+    expect(panel.panelForm).toHaveBeenCalledWith("ws_a", "prod_1");
     lib.getProduct.mockResolvedValue(null);
     expect((await getRoute(request(`${BASE}/products/prod_x`), params("prod_x"))).status).toBe(404);
 
@@ -269,15 +303,15 @@ describe("the attribute template", () => {
   });
 
   it("adds a valid attribute, and says when the brand has as many as it can hold", async () => {
-    const response = await createAttributeRoute(request(`${BASE}/attributes`, "POST", { label: " السمك ", type: "NUMBER", unit: "mm" }));
+    const response = await createAttributeRoute(request(`${BASE}/attributes`, "POST", { label: " السعة ", type: "NUMBER", unit: "L" }));
     expect(response.status).toBe(201);
-    expect(lib.createAttribute.mock.calls[0][1]).toMatchObject({ label: "السمك", type: "NUMBER", unit: "mm" });
+    expect(lib.createAttribute.mock.calls[0][1]).toMatchObject({ label: "السعة", type: "NUMBER", unit: "L" });
 
     expect((await createAttributeRoute(request(`${BASE}/attributes`, "POST", { label: "", type: "TEXT" }))).status).toBe(400);
     expect((await createAttributeRoute(request(`${BASE}/attributes`, "POST", { label: "Couleur", type: "CHOICE", options: ["Blanc"] }))).status).toBe(400);
 
     lib.createAttribute.mockResolvedValue(null);
-    const full = await createAttributeRoute(request(`${BASE}/attributes`, "POST", { label: "Matière", type: "TEXT" }));
+    const full = await createAttributeRoute(request(`${BASE}/attributes`, "POST", { label: "Finition", type: "TEXT" }));
     expect(full.status).toBe(400);
     const message = (await full.json()).error;
     expect(Object.keys(ar)).toContain(message);

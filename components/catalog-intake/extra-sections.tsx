@@ -2,7 +2,7 @@
 
 import { useId, useState, type ReactNode } from "react";
 import type { PhoneProduct } from "@/lib/catalog/intake/client/types";
-import { INTAKE_LIMITS, sellDetailsAsked } from "@/lib/catalog/intake/schema";
+import { sellDetailsAsked } from "@/lib/catalog/intake/schema";
 import { FaqField } from "./faq-field";
 import { AreaField, DimField, Hint, Label, NumberField, SelectField, Seg, TextField, Multi } from "./fields";
 import { useForm } from "./form-context";
@@ -12,7 +12,7 @@ import type { MessageKey } from "./i18n";
 const filled = (...vals: (string | string[] | boolean)[]) => vals.filter((v) => (Array.isArray(v) ? v.length > 0 : typeof v === "boolean" ? v : v.trim() !== "")).length;
 
 /** One collapsible group of optional fields. Closed to begin with; the count says how many are filled. */
-function Group({ title, count, total, children }: { title: string; count: number; total: number; children: ReactNode }) {
+export function Group({ title, count, total, children }: { title: string; count: number; total: number; children: ReactNode }) {
   const { t } = useForm();
   const [open, setOpen] = useState(false);
   const id = useId();
@@ -47,7 +47,7 @@ function Row({ label, htmlFor, id, hint, children }: { label: MessageKey; htmlFo
 
 /** The optional information, in the old form's five sections. */
 export function ExtraSections({ product: p, set }: { product: PhoneProduct; set: (patch: Partial<PhoneProduct>) => void }) {
-  const { t } = useForm();
+  const { t, limits, panel } = useForm();
   // Asked only when the price is by the metre or the square metre: otherwise the price and the size already said it.
   const sell = sellDetailsAsked(p.priceUnit);
   return (
@@ -115,27 +115,30 @@ export function ExtraSections({ product: p, set }: { product: PhoneProduct; set:
 
       <Group
         title={t("g.faq")}
-        count={filled(p.faq.some((q) => q.question.trim()) ? "x" : "", p.comparison, p.forWhom, p.landingUrl, p.description, p.privateNote)}
-        total={6}
+        count={filled(p.faq.some((q) => q.question.trim()) ? "x" : "", p.comparison, p.forWhom, p.landingUrl, p.description, panel ? "" : p.privateNote)}
+        total={panel ? 5 : 6}
       >
         <Row label="f.faq" id="ci-l-faq" hint="f.faq.ex">
-          <FaqField value={p.faq} onChange={(v) => set({ faq: v.slice(0, INTAKE_LIMITS.faqPerProduct) })} />
+          <FaqField value={p.faq} onChange={(v) => set({ faq: v.slice(0, limits.faqPerProduct) })} />
         </Row>
         <Row label="f.comparison" htmlFor="ci-cmp" hint="f.comparison.ph">
-          <AreaField id="ci-cmp" value={p.comparison} onChange={(v) => set({ comparison: v })} maxLength={2000} />
+          <AreaField id="ci-cmp" value={p.comparison} onChange={(v) => set({ comparison: v })} maxLength={limits.comparison} />
         </Row>
         <Row label="f.forWhom" htmlFor="ci-fw" hint="f.forWhom.ph">
-          <AreaField id="ci-fw" rows={2} value={p.forWhom} onChange={(v) => set({ forWhom: v })} maxLength={600} />
+          <AreaField id="ci-fw" rows={2} value={p.forWhom} onChange={(v) => set({ forWhom: v })} maxLength={limits.forWhom} />
         </Row>
         <Row label="f.landingUrl" htmlFor="ci-url" hint="f.landingUrl.ex">
-          <TextField id="ci-url" ltr inputMode="url" value={p.landingUrl} onChange={(v) => set({ landingUrl: v })} placeholder="https://…" maxLength={500} />
+          <TextField id="ci-url" ltr inputMode="url" value={p.landingUrl} onChange={(v) => set({ landingUrl: v })} placeholder="https://…" maxLength={limits.landingUrl} />
         </Row>
         <Row label="f.description" htmlFor="ci-desc" hint="f.description.hint">
-          <AreaField id="ci-desc" rows={4} value={p.description} onChange={(v) => set({ description: v })} maxLength={2000} />
+          <AreaField id="ci-desc" rows={4} value={p.description} onChange={(v) => set({ description: v })} maxLength={limits.description} />
         </Row>
-        <Row label="f.private" htmlFor="ci-priv" hint="f.private.hint">
-          <AreaField id="ci-priv" value={p.privateNote} onChange={(v) => set({ privateNote: v })} maxLength={1000} />
-        </Row>
+        {/* A note for whoever reviews the send: the dashboard saves the card itself, nobody reviews it. */}
+        {!panel && (
+          <Row label="f.private" htmlFor="ci-priv" hint="f.private.hint">
+            <AreaField id="ci-priv" value={p.privateNote} onChange={(v) => set({ privateNote: v })} maxLength={1000} />
+          </Row>
+        )}
       </Group>
     </div>
   );

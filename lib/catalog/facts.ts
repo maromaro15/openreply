@@ -168,7 +168,7 @@ export function label(map: Labels, id: string): string {
 }
 
 /** The other way: a label gives its id, anything else is what the shop owner typed. */
-function idOf(map: Labels, text: string): string {
+export function idOf(map: Labels, text: string): string {
   return Object.keys(map).find((id) => map[id] === text) ?? text;
 }
 

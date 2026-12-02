@@ -26,7 +26,9 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  if (isLogin && isAuthenticated) {
+  // The dashboard sends here with ?expired when the cookie has no session behind it (signed out
+  // elsewhere, or another app's cookie on the same host): sending back would never end.
+  if (isLogin && isAuthenticated && !request.nextUrl.searchParams.has("expired")) {
     return NextResponse.redirect(new URL("/dashboard", request.url));
   }
 

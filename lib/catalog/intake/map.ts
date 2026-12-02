@@ -4,9 +4,9 @@
  * The description's fact lines, their Arabic words and their order live in
  * lib/catalog/facts.ts, which also reads them back.
  */
-import { asciiDigits, clip, label, LABELS, parsePrice, RESISTANCE, type ProductFacts } from "@/lib/catalog/facts";
+import { clip, idOf, label, LABELS, parsePrice, RESISTANCE, type ProductFacts } from "@/lib/catalog/facts";
 import { isWebLink, MAX_STRENGTHS } from "@/lib/catalog/products";
-import { sizeAsked, type IntakeProduct } from "./schema";
+import type { IntakeProduct } from "./schema";
 
 export { LABELS, parsePrice };
 
@@ -15,10 +15,7 @@ const MAX_NOTE = 2200;
 const MAX_QUESTIONS_LINE = 1500;
 const SEP = "، ";
 
-/** What the brand's template offers for the old form's 12th column; the card never changes the template. */
 export type MapContext = {
-  /** The key of a TEXT attribute whose label contains "الطول", if the brand has one. */
-  lengthAttributeKey?: string | null;
   /** The card is already approved and this is a changed version of it. */
   revision?: boolean;
 };
@@ -50,7 +47,6 @@ export type MappedProduct = {
   /** The form's category, in Arabic: the card's own column. */
   category: string | null;
   objections: { question: string; answer: string }[];
-  attributes: Record<string, string>;
   colours: MappedColour[];
   /** Public photo ids in order; the first is the main picture. */
   photos: string[];
@@ -60,26 +56,9 @@ export type MappedProduct = {
 
 const oneLine = (text: string) => text.replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, " ").trim();
 
-type Dim = { value: string; unit: string };
-
-const CM_PER_UNIT: Record<string, number> = { cm: 1, mm: 0.1, m: 100 };
-
-/** The old `cmOf`: centimetres, or null for a value or unit it cannot read. */
-function cmOf(dim: Dim): number | null {
-  const factor = CM_PER_UNIT[dim.unit];
-  const number = Number.parseFloat(asciiDigits(dim.value).replace(",", "."));
-  if (factor === undefined || !Number.isFinite(number) || number <= 0) return null;
-  return Math.round(number * factor * 100) / 100;
-}
-
-/** The old `dimsCm`: "300-cm x 106-cm", or null when neither side can be read. */
-export function dimsCm(length: Dim | undefined, width: Dim | undefined): string | null {
-  const parts = [length, width].flatMap((dim) => {
-    const cm = dim ? cmOf(dim) : null;
-    return cm === null ? [] : [`${cm}-cm`];
-  });
-  return parts.length ? parts.join(" x ") : null;
-}
+/** How the chips of "where it goes" and "how it is fitted" are written on the card. */
+const PLACES_LINE = "يتحط في: ";
+const INSTALL_LINE = "التركيب: ";
 
 /** The form's answers as the card's fact fields (the columns of Product). */
 export function factsOf(product: IntakeProduct): ProductFacts {
@@ -129,8 +108,7 @@ function noteOf(product: IntakeProduct, revision: boolean): string {
 export function mapIntakeProduct(product: IntakeProduct, context: MapContext = {}): MappedProduct {
   const price = parsePrice(product.price);
   const place = product.places.map((id) => label(LABELS.place, id));
-  const suitable = [place.length ? `يتحط في: ${place.join(SEP)}` : "", product.forWhom?.trim() ?? ""].filter(Boolean);
-  const length = dimsCm(sizeAsked(product.priceUnit) === "width" ? undefined : product.length, product.width);
+  const suitable = [place.length ? `${PLACES_LINE}${place.join(SEP)}` : "", product.forWhom?.trim() ?? ""].filter(Boolean);
   const landing = product.landingUrl?.trim() ?? "";
   const category = product.category ? label(LABELS.category, product.category) : null;
 
@@ -142,7 +120,7 @@ export function mapIntakeProduct(product: IntakeProduct, context: MapContext = {
     landingUrl: landing && isWebLink(landing) ? landing : null,
     description: product.description?.replace(/\r\n?/g, "\n").trim() || null,
     facts: factsOf(product),
-    howToUse: product.install.length ? `التركيب: ${product.install.map((id) => label(LABELS.install, id)).join(SEP)}` : null,
+    howToUse: product.install.length ? `${INSTALL_LINE}${product.install.map((id) => label(LABELS.install, id)).join(SEP)}` : null,
     strengths: strengthsOf(product),
     comparisons: product.comparison?.trim() || null,
     suitableFor: suitable.length ? suitable.join("\n").slice(0, 2000) : null,
@@ -150,7 +128,6 @@ export function mapIntakeProduct(product: IntakeProduct, context: MapContext = {
     objections: product.faq.flatMap((pair) =>
       pair.answer?.trim() ? [{ question: pair.question, answer: pair.answer.trim() }] : []
     ),
-    attributes: context.lengthAttributeKey && length ? { [context.lengthAttributeKey]: length } : {},
     colours: product.colours.map((colour) => ({
       code: colour.code,
       name: colour.name?.trim() || null,
@@ -161,4 +138,34 @@ export function mapIntakeProduct(product: IntakeProduct, context: MapContext = {
     photos: product.photos,
     noteSentence: noteOf(product, context.revision === true),
   };
+}
+
+// ─── The way back: a card opened in the form ────────────────────────────────
+
+/**
+ * The chips a first line of `mapIntakeProduct` was written from, and the text
+ * under it. A text that does not start with such a line (typed by hand, or too
+ * long to be choices) is all "rest".
+ */
+function chipsOf(text: string | null, prefix: string, labels: Readonly<Record<string, string>>, max: number): { ids: string[]; rest: string } {
+  const [first, ...others] = (text ?? "").split("\n");
+  const items = first.startsWith(prefix) ? first.slice(prefix.length).split(SEP).map((item) => item.trim()) : [];
+  const chips = items.length > 0 && items.length <= max && items.every((item) => item.length > 0 && item.length <= 60);
+  return chips ? { ids: items.map((item) => idOf(labels, item)), rest: others.join("\n").trim() } : { ids: [], rest: (text ?? "").trim() };
+}
+
+/** "Where it goes" and "who it is for", out of the card's `suitableFor`. */
+export const readSuitable = (text: string | null) => chipsOf(text, PLACES_LINE, LABELS.place, 15);
+
+/** "How it is fitted", out of the card's `howToUse`; `rest` is what a person wrote under it. */
+export const readHowToUse = (text: string | null) => chipsOf(text, INSTALL_LINE, LABELS.install, 10);
+
+/** The form's features out of the card's strengths: the water and heat ones are the answers to their own questions. */
+export function readFeatures(strengths: string[], facts: Pick<ProductFacts, "water" | "heat">): string[] {
+  const rest = [...strengths];
+  for (const [answer, words] of [[facts.heat, RESISTANCE.heat], [facts.water, RESISTANCE.water]] as const) {
+    const at = answer === "yes" || answer === "some" ? rest.lastIndexOf(words[answer]) : -1;
+    if (at >= 0) rest.splice(at, 1);
+  }
+  return rest.map((item) => idOf(LABELS.feature, item));
 }

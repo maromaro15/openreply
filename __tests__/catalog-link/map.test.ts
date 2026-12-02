@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { draftNote, readDraftNote } from "../../lib/catalog/drafts";
 import { productInputSchema } from "../../lib/catalog/products";
 import { cardDescription } from "../../lib/catalog/facts";
-import { dimsCm, mapIntakeProduct, parsePrice, type MappedProduct } from "../../lib/catalog/intake/map";
+import { mapIntakeProduct, parsePrice, readFeatures, readHowToUse, readSuitable, type MappedProduct } from "../../lib/catalog/intake/map";
 import { intakeProductSchema, type IntakeProductInput } from "../../lib/catalog/intake/schema";
 
 const PHOTO = "A".repeat(32);
@@ -50,15 +50,6 @@ describe("parsePrice", () => {
     [undefined, null],
   ])("%s gives %s", (input, expected) => {
     expect(parsePrice(input)).toBe(expected);
-  });
-});
-
-describe("dimsCm", () => {
-  it("converts like the old form", () => {
-    expect(dimsCm({ value: "3", unit: "m" }, { value: "106", unit: "cm" })).toBe("300-cm x 106-cm");
-    expect(dimsCm({ value: "1000", unit: "mm" }, undefined)).toBe("100-cm");
-    expect(dimsCm({ value: "x", unit: "m" }, { value: "0,5", unit: "m" })).toBe("50-cm");
-    expect(dimsCm(undefined, undefined)).toBeNull();
   });
 });
 
@@ -120,21 +111,15 @@ describe("mapIntakeProduct", () => {
   it("words the size and the sale by what the price is for, in a shopkeeper's words", () => {
     const dims = { length: { value: "3", unit: "m" as const }, width: { value: "1.2", unit: "m" as const } };
     // A whole roll has a length and a width; "sold by" would only repeat the price.
-    const roll = mapIntakeProduct(product({ price: "6000", priceUnit: "roll", ...dims, sellBy: "roll", qtyPerUnit: "1" }), {
-      lengthAttributeKey: "len",
-    });
+    const roll = mapIntakeProduct(product({ price: "6000", priceUnit: "roll", ...dims, sellBy: "roll", qtyPerUnit: "1" }));
     expect(said(roll)!.split("\n")).toEqual(["السعر: 6000 دج للرولو كامل", "مقاس الرولو: 3 متر × 1.2 متر"]);
-    expect(roll.attributes).toEqual({ len: "300-cm x 120-cm" });
     // By the metre the shop cuts the length: only the width is a fact, and a typed "sold by" is kept as written.
-    const metre = mapIntakeProduct(product({ price: "1500", priceUnit: "linear_m", ...dims, sellBy: "طقم" }), {
-      lengthAttributeKey: "len",
-    });
+    const metre = mapIntakeProduct(product({ price: "1500", priceUnit: "linear_m", ...dims, sellBy: "طقم" }));
     expect(said(metre)!.split("\n")).toEqual([
       "السعر: 1500 دج للمتر (نقصّو للزبون قد ما يحب)",
       "العرض: 1.2 متر",
       "يتباع بـ: طقم",
     ]);
-    expect(metre.attributes).toEqual({ len: "120-cm" });
     expect(`${said(roll)}${said(metre)}`).not.toContain("طولي");
   });
 
@@ -212,10 +197,10 @@ describe("mapIntakeProduct", () => {
     expect(mapIntakeProduct(product({ landingUrl: "not a link" })).landingUrl).toBeNull();
   });
 
-  it("fills the brand's length attribute only when it has one, in the old format", () => {
-    const sized = product({ length: { value: "3", unit: "m" }, width: { value: "106", unit: "cm" } });
-    expect(mapIntakeProduct(sized, { lengthAttributeKey: "length" }).attributes).toEqual({ length: "300-cm x 106-cm" });
-    expect(mapIntakeProduct(sized).attributes).toEqual({});
+  it("holds the size in its own fields, as typed, and writes no attribute of the brand", () => {
+    const mapped = mapIntakeProduct(product({ length: { value: "3", unit: "m" }, width: { value: "106", unit: "cm" } }));
+    expect(mapped.facts).toMatchObject({ lengthValue: "3", lengthUnit: "m", widthValue: "106", widthUnit: "cm" });
+    expect(mapped).not.toHaveProperty("attributes");
   });
 
   it("maps colours with their hex, photos and swatch", () => {
@@ -284,5 +269,52 @@ describe("the reviewer's note", () => {
     expect(noteSentence).toContain(secret);
     expect(JSON.stringify(card)).not.toContain(secret);
     expect(JSON.stringify(card)).not.toContain("UNANSWERED-Q");
+  });
+});
+
+describe("the way back: a card opened in the form", () => {
+  const chosen = product({
+    places: ["wall", "خزانة"],
+    forWhom: "للمحلات\nوالمكاتب",
+    install: ["glue", "بالمسامير"],
+    features: ["self_adhesive", "خفيف"],
+    water: "yes",
+    heat: "some",
+  });
+  const mapped = mapIntakeProduct(chosen);
+
+  it("reads the places and the fitting back as the chips that were chosen, and what a person wrote under them", () => {
+    expect(readSuitable(mapped.suitableFor)).toEqual({ ids: chosen.places, rest: "للمحلات\nوالمكاتب" });
+    expect(readHowToUse(mapped.howToUse)).toEqual({ ids: chosen.install, rest: "" });
+    expect(readHowToUse(`${mapped.howToUse}\nنظّف الحيط قبل.`)).toEqual({ ids: chosen.install, rest: "نظّف الحيط قبل." });
+  });
+
+  it("takes a text that does not start with such a line as written by hand: all of it stays", () => {
+    expect(readHowToUse("نظّف الحيط قبل.\nالتركيب: لصق")).toEqual({ ids: [], rest: "نظّف الحيط قبل.\nالتركيب: لصق" });
+    expect(readSuitable(null)).toEqual({ ids: [], rest: "" });
+    // Too long to be a choice of the form.
+    const long = `يتحط في: ${"ك".repeat(61)}`;
+    expect(readSuitable(long)).toEqual({ ids: [], rest: long });
+  });
+
+  it("reads the features back without the water and heat answers, which have their own questions", () => {
+    expect(readFeatures(mapped.strengths, mapped.facts)).toEqual(chosen.features);
+    // The same words typed as a feature by a shop that said nothing of water stay a feature.
+    const typed = mapIntakeProduct(product({ features: ["يقاوم الماء"] }));
+    expect(readFeatures(typed.strengths, typed.facts)).toEqual(["يقاوم الماء"]);
+  });
+
+  it("gives the same card when what was read back is sent again", () => {
+    const again = mapIntakeProduct(
+      product({
+        places: readSuitable(mapped.suitableFor).ids,
+        forWhom: readSuitable(mapped.suitableFor).rest,
+        install: readHowToUse(mapped.howToUse).ids,
+        features: readFeatures(mapped.strengths, mapped.facts),
+        water: "yes",
+        heat: "some",
+      })
+    );
+    expect(again).toEqual(mapped);
   });
 });

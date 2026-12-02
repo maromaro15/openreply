@@ -1,8 +1,8 @@
 /**
  * The shared list behind a brand's catalog link: the same cards for every
  * phone that opens the link and knows the code. A card is kept as the form
- * holds it (JSON), because an approved product is stored as text for the bot
- * and cannot be turned back into the form's fields.
+ * holds it (JSON); a product nobody saved a card for is read into the form's
+ * fields from its own (`cardFromProduct`, which the dashboard's form uses too).
  *
  * Nothing here makes or changes a product: a card only becomes a draft for
  * review when it is sent (submit.ts), and an approved product is never
@@ -13,9 +13,10 @@ import { createHash } from "node:crypto";
 import { Prisma } from "@/app/generated/prisma/client";
 import { prisma } from "@/lib/db/client";
 import { blankProduct, blobIdsOf, readProduct } from "./client/state";
-import type { CardData, CardGroup, PhoneProduct, SharedCard } from "./client/types";
-import { cardDescription, FACT_COLUMNS, LABELS } from "@/lib/catalog/facts";
-import { INTAKE_LIMITS, photoRefSchema } from "./schema";
+import type { CardData, CardGroup, Dim, DimUnit, PhoneProduct, SharedCard } from "./client/types";
+import { cardDescription, FACT_COLUMNS, hasFacts, idOf, LABELS, noFacts, parsePrice, pickFacts, planFacts } from "@/lib/catalog/facts";
+import { readFeatures, readHowToUse, readSuitable } from "./map";
+import { DIM_UNITS, INTAKE_LIMITS, photoRefSchema, type FormLimits } from "./schema";
 
 /** Cards a brand can hold: far above any real catalog, far below what would hurt. */
 export const MAX_CARDS = 1000;
@@ -52,9 +53,10 @@ export function cleanCard(raw: unknown, clientId: string): CardData | null {
 
 const photoIdsOf = (card: CardData) => [...new Set(blobIdsOf(card as PhoneProduct))];
 
-type ProductRow = Prisma.ProductGetPayload<{ select: typeof productSelect }>;
+export type ProductRow = Prisma.ProductGetPayload<{ select: typeof productSelect }>;
 
-const productSelect = {
+/** What `cardFromProduct` reads of a product. */
+export const productSelect = {
   id: true,
   status: true,
   name: true,
@@ -73,53 +75,102 @@ const productSelect = {
   mainImageId: true,
   // Never the bytes.
   images: { select: { id: true, publicId: true, variantId: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
-  variants: { select: { id: true, code: true, name: true, hex: true }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] },
+  variants: {
+    select: { id: true, code: true, name: true, hex: true, imageId: true },
+    orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+  },
 } satisfies Prisma.ProductSelect;
 
 const shortId = (id: string) => createHash("sha256").update(id).digest("hex").slice(0, 8);
 
+const dimOf = (value: string | null, unit: string | null, fallback: DimUnit): Dim => ({
+  value: value ?? "",
+  unit: (DIM_UNITS as readonly string[]).includes(unit ?? "") ? (unit as DimUnit) : fallback,
+});
+
 /**
- * A card read back from a product nobody saved a card for. Only what the form
- * has a field for comes back as a field (name, price, photos, colours,
- * category, the answered questions); the rest is given as text to read.
+ * A product as the form holds it: every field the form has is filled from the
+ * card (lib/catalog/intake/map.ts read backwards), so saving it again without
+ * a change writes the same card. `limits`: the link's, or the dashboard's.
+ * What a field of the form cannot hold is not in `data`: `current` is the
+ * card's text as it reads today, and `left` is what the dashboard keeps beside
+ * the form (a price that is not a number, how-to-use text written by hand).
  */
-function cardFromProduct(clientId: string, product: ProductRow): { data: CardData; current: string } {
+export function cardFromProduct(
+  clientId: string,
+  product: ProductRow,
+  limits: FormLimits = INTAKE_LIMITS
+): { data: CardData; current: string; left: { price: string; howToUse: string } } {
   const { ac: _ac, ...blank } = blankProduct(clientId, 0);
   void _ac;
+  // A picture chosen as a colour's own (the old editor's way) is that colour's, unless it is the main one.
+  const colourImages = new Set(product.variants.flatMap((variant) => (variant.imageId ? [variant.imageId] : [])));
   const own = product.images.filter((image) => image.variantId === null);
   const main = own.find((image) => image.id === product.mainImageId);
-  const photos = [...(main ? [main] : []), ...own.filter((image) => image !== main)];
-  const category = Object.entries(LABELS.category).find(([, label]) => label === product.category)?.[0];
-  const price = product.price?.trim() ?? "";
+  const photos = [...(main ? [main] : []), ...own.filter((image) => image !== main && !colourImages.has(image.id))];
+
+  // A card that was not moved yet still holds its facts as description lines: read them (lib/catalog/facts.ts).
+  const source = { ...product, colours: product.variants };
+  const plan = hasFacts(product) ? null : planFacts(source, { reword: true });
+  const read = plan?.action === "fill" ? plan : null;
+  const facts = plan ? (read?.facts ?? noFacts()) : pickFacts(product);
+  const free = (read ? read.free : product.description) ?? "";
+  const category = (read ? read.category : product.category) ?? "";
+
+  const text = product.price?.trim() ?? "";
+  const price = parsePrice(text) ?? "";
+  const suitable = readSuitable(product.suitableFor);
+  const howToUse = readHowToUse(product.howToUse);
   const objections = Array.isArray(product.objections) ? product.objections : [];
+  const fits = (value: string, max: number) => (value.length <= max ? value : "");
   const data: CardData = {
     ...blank,
     name: product.name,
-    price: /^\d+([.,]\d+)?$/.test(price) ? price : "",
-    photos: photos.slice(0, INTAKE_LIMITS.photosPerProduct).map((image) => image.publicId),
-    availability: product.available ? "in_stock" : "out_of_stock",
-    category: category ?? product.category ?? "",
-    colours: product.variants.slice(0, INTAKE_LIMITS.coloursPerProduct).map((variant) => ({
+    price,
+    priceUnit: facts.priceUnit ?? "",
+    length: dimOf(facts.lengthValue, facts.lengthUnit, "m"),
+    width: dimOf(facts.widthValue, facts.widthUnit, "m"),
+    photos: photos.slice(0, limits.photosPerProduct).map((image) => image.publicId),
+    // The `available` column is what the bot goes by: it wins over an older answer of the form.
+    availability: !product.available ? "out_of_stock" : facts.availability && facts.availability !== "out_of_stock" ? facts.availability : "in_stock",
+    material: facts.material ?? "",
+    category: fits(idOf(LABELS.category, category), limits.category),
+    singleColour: facts.singleColour,
+    colours: product.variants.slice(0, limits.coloursPerProduct).map((variant) => ({
       id: shortId(variant.id),
       code: variant.code,
       name: variant.name ?? "",
       hex: /^#[0-9a-f]{6}$/i.test(variant.hex ?? "") ? (variant.hex as string) : "",
       swatch: "",
-      photos: product.images
-        .filter((image) => image.variantId === variant.id)
-        .slice(0, INTAKE_LIMITS.photosPerColour)
+      photos: [...product.images.filter((image) => image.id === variant.imageId), ...product.images.filter((image) => image.variantId === variant.id && image.id !== variant.imageId)]
+        .slice(0, limits.photosPerColour)
         .map((image) => image.publicId),
     })),
+    look: facts.look,
+    thickness: dimOf(facts.thicknessValue, facts.thicknessUnit, "mm"),
+    sellBy: facts.sellBy ?? "",
+    qtyPerUnit: facts.qtyPerUnit ?? "",
+    wholesalePrice: facts.wholesalePrice ?? "",
+    wholesaleMin: facts.wholesaleMin ?? "",
+    places: suitable.ids,
+    water: facts.water ?? "",
+    heat: facts.heat ?? "",
+    features: readFeatures(product.strengths, facts).filter((feature) => feature.length <= limits.feature),
+    install: howToUse.ids,
+    warranty: facts.warranty ?? "",
+    description: fits(free, limits.description),
+    forWhom: fits(suitable.rest, limits.forWhom),
+    comparison: fits(product.comparisons ?? "", limits.comparison),
     faq: objections.flatMap((item) => {
       if (!item || typeof item !== "object" || Array.isArray(item)) return [];
       const { question, answer } = item as Record<string, unknown>;
       return typeof question === "string" && typeof answer === "string" ? [{ question, answer }] : [];
     }),
-    landingUrl: product.landingUrl ?? "",
+    landingUrl: fits(product.landingUrl ?? "", limits.landingUrl),
   };
   const current = [
-    price && !data.price ? `السعر: ${price}` : "",
-    cardDescription({ ...product, colours: product.variants }, { wholesale: true }) ?? "",
+    text && !price ? `السعر: ${text}` : "",
+    cardDescription(source, { wholesale: true }) ?? "",
     product.strengths.length ? `المزايا: ${product.strengths.join("، ")}` : "",
     product.howToUse ?? "",
     product.comparisons ?? "",
@@ -128,7 +179,7 @@ function cardFromProduct(clientId: string, product: ProductRow): { data: CardDat
     .map((part) => part.trim())
     .filter(Boolean)
     .join("\n\n");
-  return { data, current };
+  return { data, current, left: { price: price ? "" : text, howToUse: howToUse.rest } };
 }
 
 /**
@@ -186,7 +237,8 @@ export async function listShared(link: { linkId: string; workspaceId: string }):
   for (const [clientId, product] of [...waiting, ...live]) {
     if (saved.has(clientId)) continue;
     saved.add(clientId);
-    list.push({ clientId, version: 0, sentVersion: null, group: groupOf(clientId), ...pendingOf(clientId), ...cardFromProduct(clientId, product) });
+    const { data, current } = cardFromProduct(clientId, product);
+    list.push({ clientId, version: 0, sentVersion: null, group: groupOf(clientId), ...pendingOf(clientId), data, current });
   }
   return list;
 }

@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { PhotoDb } from "@/lib/catalog/intake/client/photo-db";
 import { loadLang, saveLang } from "@/lib/catalog/intake/client/persist";
+import { INTAKE_LIMITS, type FormLimits } from "@/lib/catalog/intake/schema";
 import { optionLabel, translate, type Lang, type MessageKey, type OptionField, type Translate } from "./i18n";
 import type { CatalogStore } from "./use-catalog-store";
 import type { Shared } from "./use-shared";
@@ -26,6 +27,10 @@ type Ctx = Ui & {
   shared: Shared;
   token: string;
   brandName: string;
+  /** How much a product holds: the link's limits, or the dashboard's. */
+  limits: FormLimits;
+  /** Opened from the dashboard: one product, saved straight to its card. */
+  panel: boolean;
   toast: (t: ToastInput) => void;
   toastState: ToastInput | null;
   dismissToast: () => void;
@@ -51,23 +56,30 @@ export function FormProvider({
   shared,
   token,
   brandName,
+  limits = INTAKE_LIMITS,
+  panel = false,
+  lang: fixedLang,
   children,
 }: {
   store: CatalogStore;
   shared: Shared;
   token: string;
   brandName: string;
+  limits?: FormLimits;
+  panel?: boolean;
+  /** The dashboard's own language, when the form has it; else the one this browser remembers. */
+  lang?: Lang;
   children: ReactNode;
 }) {
-  const [lang, setLangState] = useState<Lang>("ar");
+  const [lang, setLangState] = useState<Lang>(fixedLang ?? "ar");
   const [toastState, setToast] = useState<ToastInput | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     // The remembered language can only be read in the browser.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setLangState(loadLang());
-  }, []);
+    if (!fixedLang) setLangState(loadLang());
+  }, [fixedLang]);
 
   useEffect(() => {
     const el = document.documentElement;
@@ -105,7 +117,10 @@ export function FormProvider({
     }),
     [lang, photos],
   );
-  const value = useMemo<Ctx>(() => ({ ...ui, setLang, store, shared, token, brandName, toast, toastState, dismissToast }), [ui, setLang, store, shared, token, brandName, toast, toastState, dismissToast]);
+  const value = useMemo<Ctx>(
+    () => ({ ...ui, setLang, store, shared, token, brandName, limits, panel, toast, toastState, dismissToast }),
+    [ui, setLang, store, shared, token, brandName, limits, panel, toast, toastState, dismissToast],
+  );
   return (
     <UiCtx.Provider value={ui}>
       <FormCtx.Provider value={value}>{children}</FormCtx.Provider>

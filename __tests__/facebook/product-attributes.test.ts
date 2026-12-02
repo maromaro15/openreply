@@ -25,6 +25,7 @@ import {
   updateAttribute,
   type TemplateAttribute,
 } from "../../lib/catalog/attributes";
+import ar from "../../lib/facebook/i18n/ar.json";
 
 type Data = Record<string, unknown>;
 
@@ -69,10 +70,10 @@ beforeEach(() => {
 
 describe("attributeInputSchema", () => {
   it("trims, and defaults to no unit and no options", () => {
-    expect(input({ label: "  Épaisseur ", type: "NUMBER", unit: " mm " })).toEqual({
-      label: "Épaisseur",
+    expect(input({ label: "  Capacité ", type: "NUMBER", unit: " L " })).toEqual({
+      label: "Capacité",
       type: "NUMBER",
-      unit: "mm",
+      unit: "L",
       options: [],
     });
     expect(input({ label: "Finition", type: "TEXT", unit: "  " })).toEqual({
@@ -85,13 +86,29 @@ describe("attributeInputSchema", () => {
 
   it("needs at least two different options for a list", () => {
     for (const options of [undefined, [], ["PVC"]]) {
-      const result = attributeInputSchema.safeParse({ label: "Matière", type: "CHOICE", options });
+      const result = attributeInputSchema.safeParse({ label: "Finition", type: "CHOICE", options });
       expect(result.success).toBe(false);
       expect(result.error?.issues[0]).toMatchObject({ path: ["options"], message: "A list needs at least two options." });
     }
-    expect(input({ label: "Matière", type: "CHOICE", options: [" PVC ", "Bois"] }).options).toEqual(["PVC", "Bois"]);
+    expect(input({ label: "Finition", type: "CHOICE", options: [" Mat ", "Brillant"] }).options).toEqual(["Mat", "Brillant"]);
     // Compared without case, like the values matched against them.
-    expect(attributeInputSchema.safeParse({ label: "Matière", type: "CHOICE", options: ["PVC", " pvc "] }).success).toBe(false);
+    expect(attributeInputSchema.safeParse({ label: "Finition", type: "CHOICE", options: ["Mat", " mat "] }).success).toBe(false);
+  });
+
+  it.each(["السمك", " المادة ", "الطول", "العرض", "الضمان", "سمك", "Épaisseur", "MATIÈRE", "width", "Garantie"])(
+    "refuses a new attribute the product form already asks (%s)",
+    (label) => {
+      const result = attributeInputSchema.safeParse({ label, type: "TEXT" });
+      expect(result.success).toBe(false);
+      expect(result.error?.issues[0]).toMatchObject({ path: ["label"] });
+      expect(Object.keys(ar)).toContain(result.error?.issues[0].message);
+    }
+  );
+
+  it("lets through a name that only holds one of those words, and renaming is not a new attribute", () => {
+    expect(attributeInputSchema.safeParse({ label: "طول الكم", type: "TEXT" }).success).toBe(true);
+    expect(attributeInputSchema.safeParse({ label: "Largeur du col", type: "TEXT" }).success).toBe(true);
+    expect(attributePatchSchema.safeParse({ label: "السمك" }).success).toBe(true);
   });
 
   it.each([
@@ -325,12 +342,12 @@ describe("listAttributes", () => {
 describe("createAttribute", () => {
   it("makes the key from the label, beside the brand's own keys, at the end of the template", async () => {
     db.productAttribute.findMany.mockResolvedValue([
-      { key: "matière", sortOrder: 0 },
+      { key: "finition", sortOrder: 0 },
       { key: "taille", sortOrder: 4 },
     ]);
     const created = await createAttribute(
       "ws_a",
-      input({ label: "Matière", type: "TEXT", unit: "", options: ["ignored", "too"] })
+      input({ label: "Finition", type: "TEXT", unit: "", options: ["ignored", "too"] })
     );
     expect(db.productAttribute.findMany).toHaveBeenCalledWith({
       where: { workspaceId: "ws_a" },
@@ -339,21 +356,21 @@ describe("createAttribute", () => {
     expect(db.productAttribute.create).toHaveBeenCalledWith({
       data: {
         workspaceId: "ws_a",
-        key: "matière_2",
-        label: "Matière",
+        key: "finition_2",
+        label: "Finition",
         type: "TEXT",
         unit: null,
         options: [],
         sortOrder: 5,
       },
     });
-    expect(created).toMatchObject({ id: "attr_new", key: "matière_2" });
+    expect(created).toMatchObject({ id: "attr_new", key: "finition_2" });
   });
 
   it("keeps the options of a list", async () => {
-    await createAttribute("ws_a", input({ label: "Matière", type: "CHOICE", options: ["PVC", "Bois"] }));
+    await createAttribute("ws_a", input({ label: "Finition", type: "CHOICE", options: ["PVC", "Bois"] }));
     expect(db.productAttribute.create.mock.calls[0][0].data).toMatchObject({
-      key: "matière",
+      key: "finition",
       type: "CHOICE",
       options: ["PVC", "Bois"],
       sortOrder: 0,

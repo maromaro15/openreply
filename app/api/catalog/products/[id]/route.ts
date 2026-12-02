@@ -1,13 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { jsonError, requireWorkspace } from "@/lib/agency/http";
-import {
-  deleteProduct,
-  getProduct,
-  productInputSchema,
-  setProductStatus,
-  updateProduct,
-} from "@/lib/catalog/products";
-import { PRODUCT_ERRORS } from "@/lib/catalog/errors";
+import { panelForm } from "@/lib/catalog/intake/panel";
+import { panelResponse } from "@/lib/catalog/intake/panel-http";
+import { deleteProduct, getProduct, setProductStatus } from "@/lib/catalog/products";
 
 type RouteProps = { params: Promise<{ id: string }> };
 
@@ -16,31 +11,17 @@ export const dynamic = "force-dynamic";
 export async function GET(request: NextRequest, { params }: RouteProps) {
   const context = await requireWorkspace(request, "MEMBER");
   if (context instanceof Response) return context;
-  const product = await getProduct(context.workspaceId, (await params).id);
-  if (!product) return jsonError(404, "Product not found.");
-  return NextResponse.json({ success: true, data: { role: context.role, product } });
+  const { id } = await params;
+  const [product, form] = await Promise.all([getProduct(context.workspaceId, id), panelForm(context.workspaceId, id)]);
+  if (!product || !form) return jsonError(404, "Product not found.");
+  return NextResponse.json({ success: true, data: { role: context.role, product, form } });
 }
 
-/** The whole card, as the editor sends it. */
+/** The whole card, as the catalog form sends it from the dashboard. */
 export async function PUT(request: NextRequest, { params }: RouteProps) {
   const context = await requireWorkspace(request, "ADMIN");
   if (context instanceof Response) return context;
-  const parsed = productInputSchema.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) {
-    return NextResponse.json(
-      { success: false, error: parsed.error.issues[0]?.message ?? "Invalid product", issues: parsed.error.issues },
-      { status: 400 }
-    );
-  }
-  const result = await updateProduct(context.workspaceId, (await params).id, parsed.data);
-  if (!result.ok) {
-    const failure = PRODUCT_ERRORS[result.error];
-    return NextResponse.json(
-      { success: false, code: result.error, error: failure.message, detail: result.detail ?? null },
-      { status: failure.status }
-    );
-  }
-  return NextResponse.json({ success: true, data: { product: result.product } });
+  return panelResponse(context.workspaceId, (await params).id, await request.json().catch(() => null), 200);
 }
 
 const STATUSES = ["ACTIVE", "DRAFT", "ARCHIVED"] as const;

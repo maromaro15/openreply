@@ -20,7 +20,35 @@ export const INTAKE_LIMITS = {
   imageMaxBytes: 10 * 1024 * 1024,
   /** Longest side after resizing, on the phone and again on the server. */
   imageMaxSide: 1600,
+  /** The longest texts. */
+  description: 2000,
+  forWhom: 600,
+  comparison: 2000,
+  landingUrl: 500,
+  /** A feature or a category the shop owner typed. */
+  feature: 60,
+  category: 60,
 } as const;
+
+export type FormLimits = { [K in keyof typeof INTAKE_LIMITS]: number };
+
+/**
+ * The same form opened from the dashboard: what the card itself can hold
+ * (lib/catalog/products.ts), so a card made there, by an import or by a draft
+ * is never cut by its own form.
+ */
+export const PANEL_LIMITS: FormLimits = {
+  ...INTAKE_LIMITS,
+  photosPerProduct: 30,
+  coloursPerProduct: 60,
+  faqPerProduct: 30,
+  description: 4000,
+  forWhom: 2000,
+  comparison: 4000,
+  landingUrl: 2000,
+  feature: 300,
+  category: 80,
+};
 
 export const PRICE_UNITS = ["piece", "sqm", "linear_m", "roll", "carton"] as const;
 export const AVAILABILITY = ["in_stock", "low_stock", "out_of_stock", "on_order"] as const;
@@ -89,7 +117,7 @@ const optionalParagraphs = (max: number) => z.string().overwrite(paragraphs).tri
 
 /** A known id, or what the shop owner typed. */
 const choice = text(60).min(1);
-const choices = (max: number) => z.array(choice).max(max).default([]);
+const choices = (max: number, each = choice) => z.array(each).max(max).default([]);
 
 /** The id the upload route returned for a photo (ProductImage.publicId). */
 export const photoRefSchema = z.string().regex(/^[A-Za-z0-9_-]{32}$/);
@@ -100,72 +128,80 @@ const dimension = z.object({
   unit: z.enum(DIM_UNITS),
 });
 
-export const intakeColourSchema = z.object({
-  /** The shop's own colour number ("88021"). Unique inside the product. */
-  code: text(40).min(1),
-  name: optionalText(80),
-  /** The colour picked from a photo in the colour studio. */
-  hex: z
-    .string()
-    .regex(/^#[0-9a-fA-F]{6}$/)
-    .optional(),
-  /** A crop of the photo around the picked point. */
-  swatch: photoRefSchema.optional(),
-  photos: z.array(photoRefSchema).max(INTAKE_LIMITS.photosPerColour).default([]),
-});
+const colourSchema = (limits: FormLimits) =>
+  z.object({
+    /** The shop's own colour number ("88021"). Unique inside the product. */
+    code: text(40).min(1),
+    name: optionalText(80),
+    /** The colour picked from a photo in the colour studio. */
+    hex: z
+      .string()
+      .regex(/^#[0-9a-fA-F]{6}$/)
+      .optional(),
+    /** A crop of the photo around the picked point. */
+    swatch: photoRefSchema.optional(),
+    photos: z.array(photoRefSchema).max(limits.photosPerColour).default([]),
+  });
 
-export const intakeProductSchema = z.object({
-  /** The phone's own id for this product: sending it again updates the same draft. */
-  clientId: z.string().regex(/^[a-z0-9]{6,16}$/),
-  name: text(200).min(1),
-  /**
-   * The form no longer asks for it: the server gives the brand's next free code
-   * (ND-01, ND-02…), an internal one only the dashboard shows. Still read from
-   * a phone that typed one before.
-   */
-  code: optionalText(40),
-  /** The first one is the main photo. */
-  photos: z.array(photoRefSchema).min(1).max(INTAKE_LIMITS.photosPerProduct),
+/** One product of the form. `minPhotos`: the link asks for a photo, a card of the dashboard may have none. */
+const productSchema = (limits: FormLimits, minPhotos: number) =>
+  z.object({
+    /** The phone's own id for this product: sending it again updates the same draft. */
+    clientId: z.string().regex(/^[a-z0-9]{6,16}$/),
+    name: text(200).min(1),
+    /**
+     * The form no longer asks for it: the server gives the brand's next free code
+     * (ND-01, ND-02…), an internal one only the dashboard shows. Still read from
+     * a phone that typed one before.
+     */
+    code: optionalText(40),
+    /** The first one is the main photo. */
+    photos: z.array(photoRefSchema).min(minPhotos).max(limits.photosPerProduct),
 
-  price: optionalText(20),
-  priceUnit: choice.optional(),
-  length: dimension.optional(),
-  width: dimension.optional(),
-  availability: z.enum(AVAILABILITY).optional(),
-  material: choice.optional(),
-  category: choice.optional(),
+    price: optionalText(20),
+    priceUnit: choice.optional(),
+    length: dimension.optional(),
+    width: dimension.optional(),
+    availability: z.enum(AVAILABILITY).optional(),
+    material: choice.optional(),
+    category: text(limits.category).min(1).optional(),
 
-  /** "It has one colour only": says the colours question was answered. */
-  singleColour: z.boolean().default(false),
-  colours: z.array(intakeColourSchema).max(INTAKE_LIMITS.coloursPerProduct).default([]),
+    /** "It has one colour only": says the colours question was answered. */
+    singleColour: z.boolean().default(false),
+    colours: z.array(colourSchema(limits)).max(limits.coloursPerProduct).default([]),
 
-  look: choices(12),
-  thickness: dimension.optional(),
-  sellBy: choice.optional(),
-  qtyPerUnit: optionalText(120),
-  wholesalePrice: optionalText(20),
-  wholesaleMin: optionalText(120),
-  places: choices(15),
-  water: z.enum(YES_SOME_NO).optional(),
-  heat: z.enum(YES_SOME_NO).optional(),
-  features: choices(20),
-  install: choices(10),
-  warranty: choice.optional(),
+    look: choices(12),
+    thickness: dimension.optional(),
+    sellBy: choice.optional(),
+    qtyPerUnit: optionalText(120),
+    wholesalePrice: optionalText(20),
+    wholesaleMin: optionalText(120),
+    places: choices(15),
+    water: z.enum(YES_SOME_NO).optional(),
+    heat: z.enum(YES_SOME_NO).optional(),
+    features: choices(20, text(limits.feature).min(1)),
+    install: choices(10),
+    warranty: choice.optional(),
 
-  /** Other information for the customer: the bot reads it. */
-  description: optionalParagraphs(2000),
-  forWhom: optionalParagraphs(600),
-  comparison: optionalParagraphs(2000),
-  /** A question with no answer is kept for the reviewer and never given to the bot. */
-  faq: z
-    .array(z.object({ question: text(300).min(1), answer: optionalParagraphs(1000) }))
-    .max(INTAKE_LIMITS.faqPerProduct)
-    .default([]),
-  /** Kept only when it is an http(s) link. */
-  landingUrl: optionalText(500),
-  /** For the agency only: never given to the bot. */
-  privateNote: optionalParagraphs(1000),
-});
+    /** Other information for the customer: the bot reads it. */
+    description: optionalParagraphs(limits.description),
+    forWhom: optionalParagraphs(limits.forWhom),
+    comparison: optionalParagraphs(limits.comparison),
+    /** A question with no answer is kept for the reviewer and never given to the bot. */
+    faq: z
+      .array(z.object({ question: text(300).min(1), answer: optionalParagraphs(1000) }))
+      .max(limits.faqPerProduct)
+      .default([]),
+    /** Kept only when it is an http(s) link. */
+    landingUrl: optionalText(limits.landingUrl),
+    /** For the agency only: never given to the bot. */
+    privateNote: optionalParagraphs(1000),
+  });
+
+export const intakeColourSchema = colourSchema(INTAKE_LIMITS);
+export const intakeProductSchema = productSchema(INTAKE_LIMITS, 1);
+/** The product as the dashboard's form sends it: the same fields, the card's own limits. */
+export const panelProductSchema = productSchema(PANEL_LIMITS, 0);
 
 export const intakeSubmitSchema = z.object({
   /** One per press of the send button: the same send retried alerts once. */

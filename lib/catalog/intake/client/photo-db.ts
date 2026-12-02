@@ -13,7 +13,7 @@ type Res<T> = { ok: true; value: T } | { ok: false };
  * so, so the screen can warn that closing the page loses them.
  */
 export class PhotoDb {
-  private mem = new Map<string, PhotoRecord>();
+  protected mem = new Map<string, PhotoRecord>();
   private opening: Promise<IDBDatabase | null> | null = null;
   /** True once a write to IndexedDB failed and the memory copy is all there is. */
   degraded = false;
@@ -105,5 +105,27 @@ export class PhotoDb {
     const r = await this.run("readonly", (s) => s.getAllKeys());
     if (!r.ok) throw new PhotoDbError("read failed");
     return [...new Set([...((r.value as IDBValidKey[] | undefined) ?? []).map(String), ...this.mem.keys()])];
+  }
+}
+
+/** Photos held only while the page is open: the dashboard's form uploads them when it saves, and keeps nothing on the computer. */
+export class MemoryPhotoDb extends PhotoDb {
+  constructor() {
+    super("");
+  }
+  override async usable(): Promise<boolean> {
+    return true;
+  }
+  override async put(id: string, v: PhotoRecord): Promise<void> {
+    this.mem.set(id, v);
+  }
+  override async get(id: string): Promise<PhotoRecord | null> {
+    return this.mem.get(id) ?? null;
+  }
+  override async del(id: string): Promise<void> {
+    this.mem.delete(id);
+  }
+  override async keys(): Promise<string[]> {
+    return [...this.mem.keys()];
   }
 }

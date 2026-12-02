@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import ProductEditor, { type TemplateAttribute } from "@/components/facebook/product-editor";
+import PanelForm, { type TemplateAttribute } from "@/components/catalog-intake/panel-form";
 import { useFbI18n } from "@/lib/facebook/i18n/client";
 
 export default function NewProductPage() {
@@ -39,5 +39,6 @@ export default function NewProductPage() {
       </div>
     );
   }
-  return <ProductEditor product={null} template={data.attributes} canEdit />;
+  // The catalog link's own form, saving straight to the card.
+  return <PanelForm product={null} form={null} template={data.attributes} canEdit />;
 }

@@ -1,7 +1,6 @@
 "use client";
 
 import { useRef } from "react";
-import { INTAKE_LIMITS } from "@/lib/catalog/intake/schema";
 import type { PhoneFaq } from "@/lib/catalog/intake/client/types";
 import { useForm } from "./form-context";
 import { Icon } from "./icons";
@@ -11,9 +10,9 @@ const SUGGESTIONS: MessageKey[] = ["faq.s1", "faq.s2", "faq.s3", "faq.s4", "faq.
 
 /** Questions customers ask, each with an answer; suggestions fill in the usual ones. */
 export function FaqField({ value, onChange }: { value: PhoneFaq[]; onChange: (v: PhoneFaq[]) => void }) {
-  const { t } = useForm();
+  const { t, limits } = useForm();
   const list = useRef<HTMLDivElement>(null);
-  const full = value.length >= INTAKE_LIMITS.faqPerProduct;
+  const full = value.length >= limits.faqPerProduct;
   const focusAnswer = (i: number) => requestAnimationFrame(() => list.current?.querySelectorAll<HTMLTextAreaElement>("textarea")[i]?.focus());
   const set = (i: number, patch: Partial<PhoneFaq>) => onChange(value.map((q, j) => (j === i ? { ...q, ...patch } : q)));
   const used = new Set(value.map((q) => q.question.trim()));

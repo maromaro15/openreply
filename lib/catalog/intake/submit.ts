@@ -20,7 +20,6 @@
  */
 import { z } from "zod";
 import type { Prisma } from "@/app/generated/prisma/client";
-import { listAttributes } from "@/lib/catalog/attributes";
 import { codeKeyOf, normalizeCode } from "@/lib/catalog/codes";
 import { draftNote, readDraftNote } from "@/lib/catalog/drafts";
 import { cardDescription, FACT_COLUMNS } from "@/lib/catalog/facts";
@@ -214,18 +213,14 @@ async function sameAsApproved(
       comparisons: true,
       suitableFor: true,
       objections: true,
-      attributes: true,
       variants: { where: { workspaceId }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], select: { code: true, name: true, hex: true } },
       images: { where: { workspaceId }, select: { sha256: true } },
     },
   });
   return rows.some((row) => {
-    const attributes = (row.attributes ?? {}) as Record<string, unknown>;
     const codeSame = !mapped.code || codeKeyOf(mapped.code) === row.codeKey;
-    const attributesSame = Object.entries(mapped.attributes).every(([key, value]) => attributes[key] === value);
     return (
       codeSame &&
-      attributesSame &&
       comparable({
         name: row.name,
         price: row.price,
@@ -245,7 +240,7 @@ async function sameAsApproved(
 }
 
 /** A new unattached row with the bytes of `id` (a brand's own row), or throws. */
-async function copyImageRow(workspaceId: string, id: string): Promise<string> {
+export async function copyImageRow(workspaceId: string, id: string): Promise<string> {
   if ((await prisma.productImage.count({ where: { workspaceId } })) >= MAX_IMAGES_PER_WORKSPACE) {
     throw new Error("The brand holds as many images as it can.");
   }
@@ -326,7 +321,90 @@ async function usableImages(
   return usable;
 }
 
-type Environment = { link: SubmitLink; lengthAttributeKey: string | null };
+type Environment = { link: SubmitLink };
+
+/**
+ * The image rows of each colour (its photos, else its swatch). A row carries
+ * one variantId and sits once in the product's photo strip, so a picture that
+ * is already a product photo, or another colour's, gives the colour a row of
+ * its own (same bytes). `held`: the product's rows before this save; a copy it
+ * already has is found again by its hash, so sending the same card twice makes
+ * no new row.
+ */
+export async function colourImageRows(
+  workspaceId: string,
+  product: IntakeProduct,
+  imageOf: (publicId: string) => string | null,
+  held: { id: string; sha256: string }[]
+): Promise<string[][]> {
+  const taken = new Set(product.photos.map((id) => imageOf(id)!));
+  const used = [...new Set(usedPhotoIds(product).map((id) => imageOf(id)!))];
+  const shaOf = new Map(
+    (await prisma.productImage.findMany({ where: { workspaceId, id: { in: used } }, select: { id: true, sha256: true } })).map((row) => [
+      row.id,
+      row.sha256,
+    ])
+  );
+  const colourRows: string[][] = [];
+  for (const colour of product.colours) {
+    const rows: string[] = [];
+    for (const publicId of colour.photos.length ? colour.photos : colour.swatch ? [colour.swatch] : []) {
+      const base = imageOf(publicId)!;
+      const row = taken.has(base)
+        ? (held.find((image) => image.sha256 === shaOf.get(base) && !taken.has(image.id))?.id ?? (await copyImageRow(workspaceId, base)))
+        : base;
+      taken.add(row);
+      rows.push(row);
+    }
+    colourRows.push(rows);
+  }
+  return colourRows;
+}
+
+/**
+ * After the card is written: its pictures become its own, each colour gets its
+ * rows and its hex, and the pictures taken out of the card go. `onlyDraft`:
+ * nothing happens once a person approved the card. `shown`: the rows the form
+ * could show; a picture it could not show (over its limit) is never deleted.
+ */
+export async function placeImages(input: {
+  workspaceId: string;
+  productId: string;
+  photoRows: string[];
+  colours: MappedProduct["colours"];
+  colourRows: string[][];
+  onlyDraft?: boolean;
+  shown?: string[];
+}): Promise<void> {
+  const { workspaceId, productId, colourRows } = input;
+  const keep = [...new Set([...input.photoRows, ...colourRows.flat()])];
+  const known = input.shown ? { id: { in: [...new Set([...input.shown, ...keep])] } } : {};
+  await prisma.$transaction(
+    async (tx) => {
+      // Approved in the meantime: its photos and colours are a person's now.
+      if (input.onlyDraft && (await tx.product.count({ where: { id: productId, workspaceId, status: "DRAFT" } })) !== 1) return;
+      await tx.productImage.updateMany({ where: { workspaceId, id: { in: keep }, productId: null }, data: { productId } });
+      const held = await tx.productImage.count({ where: { workspaceId, productId, id: { in: keep } } });
+      if (held !== keep.length) throw new ImageGone("taken");
+      // Photos the owner took out of the card go.
+      await tx.productImage.deleteMany({ where: { workspaceId, productId, ...known, NOT: { id: { in: keep } } } });
+      await tx.productImage.updateMany({ where: { workspaceId, productId, ...known }, data: { variantId: null } });
+      const colours = await tx.productVariant.findMany({ where: { workspaceId, productId }, select: { id: true, codeKey: true } });
+      for (const [index, colour] of input.colours.entries()) {
+        const own = colours.find((row) => row.codeKey === normalizeCode(colour.code));
+        if (!own) continue;
+        await tx.productVariant.updateMany({ where: { id: own.id, productId, workspaceId }, data: { hex: colour.hex } });
+        if (colourRows[index].length) {
+          await tx.productImage.updateMany({
+            where: { workspaceId, productId, id: { in: colourRows[index] } },
+            data: { variantId: own.id },
+          });
+        }
+      }
+    },
+    { maxWait: 5_000, timeout: 20_000 }
+  );
+}
 
 async function processProduct(
   env: Environment,
@@ -345,7 +423,7 @@ async function processProduct(
   const draft = siblings.find((row) => row.status === "DRAFT") ?? null;
   const approved = siblings.filter((row) => row.status !== "DRAFT");
   const revision = !draft && approved.length > 0;
-  const mapped = mapIntakeProduct(product, { lengthAttributeKey: env.lengthAttributeKey, revision });
+  const mapped = mapIntakeProduct(product, { revision });
 
   const publicIds = usedPhotoIds(product);
   // Before anything is copied: an unchanged card writes nothing, not even a photo.
@@ -369,31 +447,10 @@ async function processProduct(
 
   const imageOf = (publicId: string) => usable.get(publicId) ?? null;
 
-  // A row carries one variantId and sits once in the product's photo strip, so a picture that is
-  // already a product photo, or another colour's, gives the colour a row of its own (same bytes).
-  // On a resend the copy the draft already has is found again by its hash: no new row.
-  const taken = new Set(product.photos.map((id) => imageOf(id)!));
-  const shaOf = new Map(
-    (await prisma.productImage.findMany({ where: { workspaceId, id: { in: [...usable.values()] } }, select: { id: true, sha256: true } })).map(
-      (row) => [row.id, row.sha256]
-    )
-  );
   const held = draft
     ? await prisma.productImage.findMany({ where: { workspaceId, productId: draft.id }, select: { id: true, sha256: true } })
     : [];
-  const colourRows: string[][] = [];
-  for (const colour of mapped.colours) {
-    const rows: string[] = [];
-    for (const publicId of colour.photos.length ? colour.photos : colour.swatch ? [colour.swatch] : []) {
-      const base = imageOf(publicId)!;
-      const row = taken.has(base)
-        ? (held.find((image) => image.sha256 === shaOf.get(base) && !taken.has(image.id))?.id ?? (await copyImageRow(workspaceId, base)))
-        : base;
-      taken.add(row);
-      rows.push(row);
-    }
-    colourRows.push(rows);
-  }
+  const colourRows = await colourImageRows(workspaceId, product, imageOf, held);
   const variants = mapped.colours.map((colour, index) => ({
     code: colour.code,
     name: colour.name,
@@ -431,7 +488,7 @@ async function processProduct(
       facts: mapped.facts,
       howToUse: mapped.howToUse,
       // What a person added to the draft in review stays; the form only owns what it sent.
-      attributes: { ...((existing?.attributes ?? {}) as Record<string, unknown>), ...mapped.attributes },
+      attributes: (existing?.attributes ?? {}) as Record<string, unknown>,
       strengths: mapped.strengths,
       comparisons: mapped.comparisons,
       suitableFor: mapped.suitableFor,
@@ -453,44 +510,14 @@ async function processProduct(
   if (draft && saved && !saved.ok && saved.error === "not_found" && !retried) return processProduct(env, product, true);
   if (!saved?.ok) throw new Error(saved ? `The card was refused: ${saved.error}` : "The card was not saved.");
 
-  const productId = saved.product.id;
-  const photoRows = [...new Set(product.photos.map((id) => imageOf(id)!))];
-  const keep = new Set([...photoRows, ...colourRows.flat()]);
-
-  await prisma.$transaction(
-    async (tx) => {
-      // Approved in the meantime: its photos and colours are a person's now.
-      if ((await tx.product.count({ where: { id: productId, workspaceId, status: "DRAFT" } })) !== 1) return;
-      await tx.productImage.updateMany({
-        where: { workspaceId, id: { in: [...keep] }, productId: null },
-        data: { productId },
-      });
-      const held = await tx.productImage.count({ where: { workspaceId, productId, id: { in: [...keep] } } });
-      if (held !== keep.size) throw new ImageGone("taken");
-      // Photos the owner took out of the card go.
-      await tx.productImage.deleteMany({ where: { workspaceId, productId, id: { notIn: [...keep] } } });
-      await tx.productImage.updateMany({ where: { workspaceId, productId }, data: { variantId: null } });
-      const colours = await tx.productVariant.findMany({
-        where: { workspaceId, productId },
-        select: { id: true, codeKey: true },
-      });
-      for (const [index, colour] of mapped.colours.entries()) {
-        const own = colours.find((row) => row.codeKey === normalizeCode(colour.code));
-        if (!own) continue;
-        await tx.productVariant.updateMany({
-          where: { id: own.id, productId, workspaceId },
-          data: { hex: colour.hex },
-        });
-        if (colourRows[index].length) {
-          await tx.productImage.updateMany({
-            where: { workspaceId, productId, id: { in: colourRows[index] } },
-            data: { variantId: own.id },
-          });
-        }
-      }
-    },
-    { maxWait: 5_000, timeout: 20_000 }
-  );
+  await placeImages({
+    workspaceId,
+    productId: saved.product.id,
+    photoRows: product.photos.map((id) => imageOf(id)!),
+    colours: mapped.colours,
+    colourRows,
+    onlyDraft: true,
+  });
 
   return { status: draft ? "updated" : revision ? "revision" : "created", code: saved.product.code ?? decision.clash?.code ?? null };
 }
@@ -545,10 +572,7 @@ export async function submitCatalog(link: SubmitLink, submit: IntakeSubmit): Pro
     return { ok: false, error: "brand_full" };
   }
 
-  const lengthAttribute = (await listAttributes(workspaceId)).find(
-    (attribute) => attribute.type === "TEXT" && attribute.label.includes("الطول")
-  );
-  const env: Environment = { link, lengthAttributeKey: lengthAttribute?.key ?? null };
+  const env: Environment = { link };
 
   const results: IntakeSubmitResponse["results"] = [];
   let changed = 0;
