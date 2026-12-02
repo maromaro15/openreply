@@ -58,7 +58,7 @@ function as(role: "OWNER" | "ADMIN" | "MEMBER") {
   state.context = { userId: "u", workspaceId: "ws_a", role, workspace: { id: "ws_a", name: "Maison Lina" } };
 }
 
-const ENTRY = { kind: "PRODUCT", title: "Robe Kabyle", content: "S à XL", price: "4500 DA", isActive: true };
+const ENTRY = { kind: "DELIVERY", title: "Alger", content: "24 h", price: "400 DA", isActive: true };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -77,7 +77,8 @@ beforeEach(() => {
   }));
   db.knowledgeEntry.findMany.mockResolvedValue([
     { id: "k2", ...ENTRY, kind: "FAQ", title: "Paiement ?", content: "À la livraison", price: null, sortOrder: 0, createdAt: new Date() },
-    { id: "k1", ...ENTRY, sortOrder: 0, createdAt: new Date() },
+    // A simple product from before the catalog: no longer written, still read until it is turned into a card.
+    { id: "k1", kind: "PRODUCT", title: "Robe Kabyle", content: "S à XL", price: "4500 DA", isActive: true, sortOrder: 0, createdAt: new Date() },
   ]);
   db.knowledgeEntry.count.mockResolvedValue(2);
   db.knowledgeEntry.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({ id: "k3", ...data }));
@@ -164,7 +165,7 @@ describe("/api/bot/knowledge", () => {
   });
 
   it("adds an entry to the active brand", async () => {
-    const response = await addEntry(request(`${BASE}/knowledge`, "POST", { ...ENTRY, price: " 4500 DA " }));
+    const response = await addEntry(request(`${BASE}/knowledge`, "POST", { ...ENTRY, price: " 400 DA " }));
     expect(response.status).toBe(201);
     expect(db.knowledgeEntry.create).toHaveBeenCalledWith({
       data: { workspaceId: "ws_a", ...ENTRY },
@@ -174,6 +175,8 @@ describe("/api/bot/knowledge", () => {
   it.each([
     [{ ...ENTRY, title: "  " }],
     [{ ...ENTRY, kind: "PROMO" }],
+    // A product is a card of the catalog: the knowledge base's old kind is no longer written.
+    [{ ...ENTRY, kind: "PRODUCT" }],
     [{ ...ENTRY, content: "x".repeat(4001) }],
   ])("validates the entry (%#)", async (body) => {
     expect((await addEntry(request(`${BASE}/knowledge`, "POST", body))).status).toBe(400);

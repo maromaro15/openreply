@@ -810,7 +810,9 @@ export async function deleteProduct(workspaceId: string, id: string): Promise<bo
 /**
  * A simple product of the knowledge base (phase 7) becomes a card: its title,
  * price and text, available as long as the entry was active. The entry goes
- * in the same transaction, so the bot never sees the product twice.
+ * in the same transaction, so the bot never sees the product twice. The
+ * knowledge base's own tab for them is gone: scripts/knowledge-products-convert.ts
+ * runs this over what is left.
  */
 export async function convertKnowledgeProduct(workspaceId: string, entryId: string): Promise<ProductResult> {
   return inTransaction(null, async (tx) => {

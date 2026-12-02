@@ -2,9 +2,13 @@
  * The bot's settings and knowledge base, one per brand (workspace).
  *
  * The whole knowledge base goes into every prompt, so the bot never answers
- * from a partial view. Inactive entries stay out, except products: an
- * unavailable product is still known, so the bot can say it is out of stock
- * instead of guessing.
+ * from a partial view. Inactive entries stay out.
+ *
+ * Products are cards of the catalog (lib/catalog). The knowledge base once
+ * held simple ones, kind PRODUCT: that kind can no longer be written and has
+ * no tab. One left from before is still read by the bot, available or not,
+ * until scripts/knowledge-products-convert.ts turns it into a card, so no
+ * product is lost between a release and the script.
  */
 import { z } from "zod";
 import type { KnowledgeEntry, KnowledgeEntryKind } from "@/app/generated/prisma/client";
@@ -44,7 +48,8 @@ export const botSettingsSchema = z.object({
 export type BotSettingsInput = z.infer<typeof botSettingsSchema>;
 
 export const knowledgeEntrySchema = z.object({
-  kind: z.enum(KNOWLEDGE_KINDS),
+  // A product is added as a card of the catalog: the old kind is read, never written.
+  kind: z.enum(KNOWLEDGE_KINDS).exclude(["PRODUCT"]),
   title: text(200).min(1, "Give the entry a title."),
   content: text(4000).default(""),
   price: text(100).nullable().default(null),

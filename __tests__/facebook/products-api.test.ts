@@ -22,7 +22,6 @@ const lib = vi.hoisted(() => ({
   updateProduct: vi.fn(),
   setProductStatus: vi.fn(),
   deleteProduct: vi.fn(),
-  convertKnowledgeProduct: vi.fn(),
   listAttributes: vi.fn(),
   createAttribute: vi.fn(),
   updateAttribute: vi.fn(),
@@ -50,7 +49,6 @@ vi.mock("@/lib/catalog/products", async (importOriginal) => {
     updateProduct: lib.updateProduct,
     setProductStatus: lib.setProductStatus,
     deleteProduct: lib.deleteProduct,
-    convertKnowledgeProduct: lib.convertKnowledgeProduct,
   };
 });
 vi.mock("@/lib/catalog/intake/panel", async (importOriginal) => ({
@@ -84,7 +82,6 @@ import { GET as listAttributesRoute, POST as createAttributeRoute } from "../../
 import { DELETE as deleteAttributeRoute, PATCH as patchAttributeRoute } from "../../app/api/catalog/attributes/[id]/route";
 import { POST as uploadRoute } from "../../app/api/catalog/images/route";
 import { DELETE as deleteImageRoute } from "../../app/api/catalog/images/[id]/route";
-import { POST as convertRoute } from "../../app/api/catalog/convert/route";
 import { GET as mediaRoute } from "../../app/api/public/media/[publicId]/route";
 import { PRODUCT_ERRORS } from "../../lib/catalog/errors";
 import { MAX_ATTRIBUTES } from "../../lib/catalog/attributes";
@@ -129,7 +126,6 @@ beforeEach(() => {
   lib.updateProduct.mockResolvedValue({ ok: true, product: PRODUCT });
   lib.setProductStatus.mockResolvedValue(true);
   lib.deleteProduct.mockResolvedValue(true);
-  lib.convertKnowledgeProduct.mockResolvedValue({ ok: true, product: PRODUCT });
   lib.listAttributes.mockResolvedValue([]);
   lib.createAttribute.mockImplementation(async (_workspaceId: string, input: object) => ({ id: "attr_1", ...input }));
   lib.updateAttribute.mockResolvedValue({ id: "attr_1" });
@@ -275,24 +271,6 @@ describe("creating and changing a product", () => {
     expect((await deleteRoute(request(`${BASE}/products/prod_x`, "DELETE"), params("prod_x"))).status).toBe(404);
   });
 });
-
-describe("turning a knowledge-base product into a card", () => {
-  it("needs an entry id and an admin", async () => {
-    expect((await convertRoute(request(`${BASE}/convert`, "POST", {}))).status).toBe(400);
-    as("MEMBER");
-    expect((await convertRoute(request(`${BASE}/convert`, "POST", { entryId: "k1" }))).status).toBe(403);
-    expect(lib.convertKnowledgeProduct).not.toHaveBeenCalled();
-  });
-
-  it("converts within the brand, and maps a missing entry to 404", async () => {
-    const response = await convertRoute(request(`${BASE}/convert`, "POST", { entryId: "k1" }));
-    expect(response.status).toBe(201);
-    expect(lib.convertKnowledgeProduct).toHaveBeenCalledWith("ws_a", "k1");
-    lib.convertKnowledgeProduct.mockResolvedValue({ ok: false, error: "not_found" });
-    expect((await convertRoute(request(`${BASE}/convert`, "POST", { entryId: "k9" }))).status).toBe(404);
-  });
-});
-
 describe("the attribute template", () => {
   it("is readable by members, with the limit", async () => {
     as("MEMBER");

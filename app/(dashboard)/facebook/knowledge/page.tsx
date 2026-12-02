@@ -6,17 +6,17 @@
  */
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import BotTester from "@/components/facebook/bot-tester";
 import InterviewPanel from "@/components/facebook/interview-panel";
 import KnowledgeSources from "@/components/facebook/knowledge-sources";
 import OwnerAnswers from "@/components/facebook/owner-answers";
 import PersonaForm from "@/components/facebook/persona-form";
 import SuggestionsBadge from "@/components/facebook/suggestions-badge";
-import { translateReason, type FbI18n, type FbStaticKey } from "@/lib/facebook/i18n";
+import type { FbI18n, FbStaticKey } from "@/lib/facebook/i18n";
 import { useFbI18n } from "@/lib/facebook/i18n/client";
 
-type Kind = "PRODUCT" | "DELIVERY" | "FAQ" | "RULE" | "INFO";
+/** Products are cards of the catalog (/facebook/products): the knowledge base has no tab for them. */
+type Kind = "DELIVERY" | "FAQ" | "RULE" | "INFO";
 type Tab = "settings" | "persona" | Kind | "answers" | "fill" | "test";
 
 type Entry = {
@@ -57,17 +57,9 @@ type Fields = {
   active: FbStaticKey;
 };
 
-const KINDS: Kind[] = ["PRODUCT", "DELIVERY", "FAQ", "RULE", "INFO"];
+const KINDS: Kind[] = ["DELIVERY", "FAQ", "RULE", "INFO"];
 
 const FIELDS: Record<Kind, Fields> = {
-  PRODUCT: {
-    tab: "Products",
-    help: "Simple products from before the catalog. The bot still uses them; turn each one into a card to add its colours, pictures and details.",
-    title: "Product name",
-    price: "Price",
-    content: "Description (sizes, colours, details)",
-    active: "Available",
-  },
   DELIVERY: {
     tab: "Delivery",
     help: "One entry per wilaya or area, with its fee and delivery time.",
@@ -402,7 +394,6 @@ function SettingsForm({
 export default function KnowledgePage() {
   const fb = useFbI18n();
   const { t } = fb;
-  const router = useRouter();
   const [tab, setTab] = useState<Tab>("settings");
   const [settings, setSettings] = useState<SettingsData | null>(null);
   const [entries, setEntries] = useState<Entry[] | null>(null);
@@ -454,30 +445,6 @@ export default function KnowledgePage() {
     } finally {
       setBusy(false);
       setReloadKey((key) => key + 1);
-    }
-  }
-
-  /** A simple product becomes a card of the catalog, opened to be completed. */
-  async function convert(entry: Entry) {
-    setBusy(true);
-    setError(null);
-    try {
-      const response = await fetch("/api/catalog/convert", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ entryId: entry.id }),
-      });
-      const payload = await response.json().catch(() => null);
-      if (response.ok && payload?.success) {
-        router.push(`/facebook/products/${payload.data.product.id}`);
-        return;
-      }
-      setError(payload?.error ? translateReason(t, payload.error) : t("Something went wrong. Please try again."));
-      setReloadKey((key) => key + 1);
-    } catch {
-      setError(t("Could not reach the server. Please try again."));
-    } finally {
-      setBusy(false);
     }
   }
 
@@ -563,17 +530,7 @@ export default function KnowledgePage() {
       ) : (
         <div className="space-y-5">
           <p className="text-sm text-muted">{t(FIELDS[tab].help)}</p>
-          {tab === "PRODUCT" && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-accent/30 bg-accent/5 p-4 text-sm">
-              <p className="text-foreground">
-                {t("New products go in the catalog: each gets a full card with its colours, codes, pictures and what helps the customer choose.")}
-              </p>
-              <Link href="/facebook/products" className="shrink-0 rounded bg-accent px-3 py-2 font-medium text-accent-foreground hover:bg-accent-hover">
-                {t("Open the products")}
-              </Link>
-            </div>
-          )}
-          {canEdit && tab !== "PRODUCT" && (
+          {canEdit && (
             <section className="rounded border border-border p-4">
               <h2 className="mb-3 text-sm font-semibold text-foreground">{t("Add")}</h2>
               <EntryForm
@@ -637,24 +594,10 @@ export default function KnowledgePage() {
                               {entry.content}
                             </p>
                           )}
-                          {!entry.isActive && (
-                            <p className="text-xs text-warning">
-                              {entry.kind === "PRODUCT" ? t("Not available") : t("Not used by the bot")}
-                            </p>
-                          )}
+                          {!entry.isActive && <p className="text-xs text-warning">{t("Not used by the bot")}</p>}
                         </div>
                         {canEdit && (
                           <div className="flex shrink-0 flex-wrap gap-2">
-                            {entry.kind === "PRODUCT" && (
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => void convert(entry)}
-                                className="rounded bg-accent px-3 py-1.5 text-xs font-medium text-accent-foreground hover:bg-accent-hover disabled:opacity-60"
-                              >
-                                {t("Turn into a product card")}
-                              </button>
-                            )}
                             <button
                               type="button"
                               onClick={() => setEditing(entry.id)}
