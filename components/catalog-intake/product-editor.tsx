@@ -180,7 +180,7 @@ export function ProductEditor({
   // by the metre the shop cuts the length, by the square metre the size is optional.
   const unit = PRICE_UNITS.find((u) => u === p.priceUnit);
   const asked = sizeAsked(p.priceUnit);
-  const sizeLabel = asked === "width" ? t("f.width") : unit === "piece" || unit === "roll" || unit === "carton" ? t(`f.size.${unit}`) : t("f.size");
+  const sizeLabel = asked === "width" ? t("f.width") : unit === "piece" || unit === "sheet" || unit === "roll" || unit === "carton" ? t(`f.size.${unit}`) : t("f.size");
   const sizeMark: Mark = asked === "optional" ? "optional" : asked === "width" ? mark(p, "width") : mark(p, "length", "width");
 
   return (

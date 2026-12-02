@@ -111,12 +111,14 @@ const ar = {
   "f.priceUnit": "على",
   "f.price.ex": "مثلاً: 1500 دج",
   "f.price.ex.piece": "مثلاً: 1500 دج للحبة",
+  "f.price.ex.sheet": "مثلاً: 4500 دج للفاية",
   "f.price.ex.sqm": "مثلاً: 1500 دج للمتر المربع",
   "f.price.ex.linear_m": "مثلاً: 1500 دج للمتر، ونقصّو للزبون قد ما يحب",
   "f.price.ex.roll": "مثلاً: 6000 دج للرولو كامل",
   "f.price.ex.carton": "مثلاً: 4500 دج للكرطون",
   "f.size": "المقاس",
   "f.size.piece": "مقاس الحبة",
+  "f.size.sheet": "مقاس الفاية",
   "f.size.roll": "مقاس الرولو",
   "f.size.carton": "مقاس الكرطون",
   "f.size.ex": "مثلاً: الطول 3 متر، العرض 1.20 متر",
@@ -463,12 +465,14 @@ const fr = {
   "f.priceUnit": "Par",
   "f.price.ex": "Ex. : 1500 DA",
   "f.price.ex.piece": "Ex. : 1500 DA la pièce",
+  "f.price.ex.sheet": "Ex. : 4500 DA la plaque",
   "f.price.ex.sqm": "Ex. : 1500 DA le m²",
   "f.price.ex.linear_m": "Ex. : 1500 DA le mètre, on coupe la longueur voulue",
   "f.price.ex.roll": "Ex. : 6000 DA le rouleau entier",
   "f.price.ex.carton": "Ex. : 4500 DA le carton",
   "f.size": "Dimensions",
   "f.size.piece": "Dimensions de la pièce",
+  "f.size.sheet": "Dimensions de la plaque",
   "f.size.roll": "Dimensions du rouleau",
   "f.size.carton": "Dimensions du carton",
   "f.size.ex": "Ex. : longueur 3 m, largeur 1,20 m",
@@ -741,8 +745,8 @@ type Ids = {
 export type OptionField = keyof Ids;
 type OptionLabels = { [F in OptionField]: Record<Ids[F], string> };
 
-const unitsAr = { piece: "حبة", sqm: "متر مربع", linear_m: "بالمتر (نقصّو للزبون)", roll: "رولو كامل", carton: "كرطون" } as const;
-const unitsFr = { piece: "Pièce", sqm: "m²", linear_m: "Au mètre (on coupe)", roll: "Rouleau entier", carton: "Carton" } as const;
+const unitsAr = { piece: "حبة", sheet: "فاية", sqm: "متر مربع", linear_m: "بالمتر (نقصّو للزبون)", roll: "رولو كامل", carton: "كرطون" } as const;
+const unitsFr = { piece: "Pièce", sheet: "Plaque", sqm: "m²", linear_m: "Au mètre (on coupe)", roll: "Rouleau entier", carton: "Carton" } as const;
 
 const optAr = {
   priceUnit: unitsAr,

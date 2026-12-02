@@ -8,6 +8,8 @@
 import { getGeminiChatModel, getGeminiFallbackModel, getGoogleApiKey } from "@/lib/ai/env";
 import { GeminiError, generateJson, type GenerateOptions } from "@/lib/ai/gemini";
 import { decide, readCustomer, SYSTEM_REASONS, type BotDecision } from "./classify";
+import { checkReply, type GuardSources } from "./guard";
+import { chooseText, measureAnswer, type Measured, type MeasureProduct } from "./measure";
 import { knowledgeTexts } from "./knowledge";
 import type { CustomerStateValue } from "./persona";
 import { botResponseSchema, buildBotRequest, guardSources, type PromptInput } from "./prompt";
@@ -38,6 +40,44 @@ export interface BotAnswer {
   model: string | null;
   /** Time spent waiting for the models, in milliseconds. */
   ms: number;
+  /** What the calculator made of the model's `measure` (./measure.ts), when it gave one. */
+  measured?: Measured;
+}
+
+/** The catalog for the calculator: on when given (`measure` in the prompt input). */
+export type Calculator = {
+  products: MeasureProduct[];
+  /** The products the model was shown in full: a name is looked for there first. */
+  preferred?: string[];
+  /** The buyer writes French: the fixed sentences are in French. */
+  french: boolean;
+};
+
+/** Categories the calculator never overrides: a person must answer them. */
+const KEPT_HANDOFFS = new Set(["WHOLESALE_ORDER", "COMPLAINT", "OTHER"]);
+
+/**
+ * The answer when the model gave a `measure`: the code's sentence after what
+ * the model could answer of the rest (passed by the guard), or the owner
+ * asked about the card. Null: no measure, or a handoff that must stand.
+ */
+function measuredAnswer(data: unknown, calculator: Calculator, input: PromptInput, sources: GuardSources) {
+  const output = data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : {};
+  if (output.handoff === true && KEPT_HANDOFFS.has(String(output.category))) return null;
+  const measured = measureAnswer(data, { ...calculator, heard: input.history.map((message) => message.text) });
+  if (!measured) return null;
+  const said = typeof output.reply === "string" ? output.reply.trim() : "";
+  // Without a digit: a count of its own beside the code's could contradict it.
+  const kept = said && !/\p{Nd}/u.test(said) && !checkReply(said, sources) ? said : "";
+  const reply = (text: string): BotDecision => ({ kind: "reply", text: [kept, text].filter(Boolean).join("\n") });
+  if (measured.kind === "reply") return { decision: reply(measured.text), measured, modelOutput: data };
+  if (measured.kind === "choose") {
+    const products = measured.productIds.flatMap((id) => calculator.products.filter((product) => product.id === id));
+    return { decision: reply(chooseText(products, { french: calculator.french, post: false })), measured, modelOutput: data };
+  }
+  // The card cannot say: the owner is asked about it, like any question the catalog does not answer.
+  const decision: BotDecision = { kind: "handoff", category: "NOT_IN_KB", reason: measured.why, source: "model", ...(kept ? { partial: kept } : {}) };
+  return { decision, measured, modelOutput: { ...output, ask_shop: { question: "", product: measured.productName, colour: "", same_as: 0 } } };
 }
 
 /** The chat model gets this long to answer; then the fallback model is asked. */
@@ -94,7 +134,7 @@ export function rewriteRequest(decision: Extract<BotDecision, { kind: "handoff" 
 
 export async function answerCustomer(
   input: PromptInput,
-  { generate = generateJson }: { generate?: typeof generateJson } = {}
+  { generate = generateJson, calculator }: { generate?: typeof generateJson; calculator?: Calculator } = {}
 ): Promise<BotAnswer> {
   if (!getGoogleApiKey()) {
     return {
@@ -124,6 +164,11 @@ export async function answerCustomer(
   try {
     const first = await generateChat(generate, options);
     const data = correctedOutput(first.data, input);
+    // The buyer's sizes: the code computes and writes, the model's own reply is only what it adds.
+    const measured = calculator && input.measure ? measuredAnswer(data, calculator, input, sources) : null;
+    if (measured) {
+      return { ...measured, ...readCustomer(data), error: null, attempts: 1, model: first.model, ms: Date.now() - started };
+    }
     const decision = decide(data, sources);
     if (decision.kind === "handoff" && decision.source === "guard") {
       // One chance to rewrite, told why; refused again, a person answers.

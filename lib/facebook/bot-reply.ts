@@ -44,7 +44,8 @@ import { goalCollectsOrder, type CustomerStateValue } from "@/lib/bot/persona";
 import { isOrderReady } from "@/lib/bot/persona-store";
 import { photoQuestion, recognitionPromptLine, yesOrNo, type PhotoAnswer, type Recognition } from "@/lib/catalog/recognize";
 import { IMAGE, parseImageAnalysis, recognizedProductIds } from "./image-recognition";
-import { PICTURES, sendBotActions, sendProductPicture } from "./bot-actions-send";
+import { PICTURES, sendBotActions, sendChoiceCards, sendProductPicture } from "./bot-actions-send";
+import { sizeAndPrice } from "@/lib/bot/measure";
 import { ltrCodes } from "@/lib/catalog/bidi";
 import { loadCatalogForBot, rememberFocus } from "@/lib/catalog/bot";
 import {
@@ -739,7 +740,9 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
     handoffMessage: settings.handoffMessage,
     voice,
     ...(ask ? { askShop: { waitMessage: ask.waitMessage, open } } : {}),
-  });
+    // The buyer's sizes: the model reads them, the code computes (lib/catalog/calc.ts).
+    measure: catalog.products.length > 0,
+  }, { calculator: { products: catalog.products, preferred: cards.map((card) => card.id), french: writesFrench(history) } });
   if (answer.error) console.warn(`[Facebook bot] ${conversationId}: ${answer.error}`);
   else console.log(`[Facebook bot] ${conversationId}: ${answer.model} answered, ${(answer.ms / 1000).toFixed(1)}s in all`);
   // The customer wrote again while the model was thinking: that message's own
@@ -791,6 +794,8 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
             buyerText: pending.map((message) => message.text ?? message.transcript ?? "").filter(Boolean).join(" / "),
             open,
             products: catalog.products,
+            // Why the calculator could not answer from the card, for the owner to fix it.
+            note: answer.measured?.kind === "owner" ? answer.measured.why : undefined,
           })
         : null;
     if (!asked || asked.kind === "unreachable") {
@@ -816,6 +821,11 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
   return deliver(reply, orderReady, async () => {
     // The pictures or the comparison it asked for, after its words.
     if (answer.actions.length && !askedOwner) await sendBotActions(conversation, answer.actions);
+    // Several models fit: their pictures, each with its size and price, to choose from.
+    if (answer.measured?.kind === "choose") {
+      const fitting = answer.measured.productIds.flatMap((id) => catalog.products.filter((product) => product.id === id));
+      await sendChoiceCards(conversation, fitting.map((product) => ({ productId: product.id, subtitle: sizeAndPrice(product.calc, writesFrench(history)) })));
+    }
     if (!orderReady) return askedOwner ? "asked_owner" : "replied";
     // The reply thanked the customer: the team is told, the customer is not again.
     await handOff(conversation, triggerMid, orderReadyHandoff, settings, { tellCustomer: false });

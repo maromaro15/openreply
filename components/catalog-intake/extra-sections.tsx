@@ -50,6 +50,8 @@ export function ExtraSections({ product: p, set }: { product: PhoneProduct; set:
   const { t, limits, panel } = useForm();
   // Asked only when the price is by the metre or the square metre: otherwise the price and the size already said it.
   const sell = sellDetailsAsked(p.priceUnit);
+  // By the carton, how much is in one is what the bot's calculator divides by.
+  const qty = sell || p.priceUnit === "carton";
   return (
     <div className="ci-extra">
       <div className="ci-extrah">
@@ -70,16 +72,18 @@ export function ExtraSections({ product: p, set }: { product: PhoneProduct; set:
         </Row>
       </Group>
 
-      <Group title={t("g.sell")} count={filled(...(sell ? [p.sellBy, p.qtyPerUnit] : []), p.wholesalePrice, p.wholesaleMin)} total={sell ? 4 : 2}>
+      <Group title={t("g.sell")} count={filled(...(sell ? [p.sellBy] : []), ...(qty ? [p.qtyPerUnit] : []), p.wholesalePrice, p.wholesaleMin)}
+        total={2 + Number(sell) + Number(qty)}
+      >
         {sell && (
-          <>
-            <Row label="f.sellBy" htmlFor="ci-sell" hint="f.sellBy.hint">
-              <SelectField id="ci-sell" field="sellBy" value={p.sellBy} onChange={(v) => set({ sellBy: v })} />
-            </Row>
-            <Row label="f.qty" htmlFor="ci-qty" hint="f.qty.ph">
-              <TextField id="ci-qty" value={p.qtyPerUnit} onChange={(v) => set({ qtyPerUnit: v })} maxLength={120} />
-            </Row>
-          </>
+          <Row label="f.sellBy" htmlFor="ci-sell" hint="f.sellBy.hint">
+            <SelectField id="ci-sell" field="sellBy" value={p.sellBy} onChange={(v) => set({ sellBy: v })} />
+          </Row>
+        )}
+        {qty && (
+          <Row label="f.qty" htmlFor="ci-qty" hint="f.qty.ph">
+            <TextField id="ci-qty" value={p.qtyPerUnit} onChange={(v) => set({ qtyPerUnit: v })} maxLength={120} />
+          </Row>
         )}
         <Row label="f.wprice" htmlFor="ci-wp" hint="f.wprice.ex">
           <NumberField id="ci-wp" value={p.wholesalePrice} onChange={(v) => set({ wholesalePrice: v })} suffix={t("f.currency")} />

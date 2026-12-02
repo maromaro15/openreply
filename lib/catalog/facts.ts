@@ -15,17 +15,18 @@ import { sellDetailsAsked, sizeAsked } from "@/lib/catalog/intake/schema";
 
 /** Arabic label of each option id, as the old form showed them. */
 export const LABELS = {
-  priceUnit: { piece: "حبة", sqm: "متر مربع", linear_m: "المتر (نقصّو للزبون)", roll: "رولو كامل", carton: "كرطون" },
+  priceUnit: { piece: "حبة", sheet: "فاية", sqm: "متر مربع", linear_m: "المتر (نقصّو للزبون)", roll: "رولو كامل", carton: "كرطون" },
   /** "السعر: N دج <this>". */
   priceUnitPhrase: {
     piece: "للحبة",
+    sheet: "للفاية",
     sqm: "للمتر المربع",
     linear_m: "للمتر (نقصّو للزبون قد ما يحب)",
     roll: "للرولو كامل",
     carton: "للكرطون",
   },
   /** "<this>: 3 متر × 1.2 متر", for a unit that has a size of its own. */
-  sizeOf: { piece: "مقاس الحبة", roll: "مقاس الرولو", carton: "مقاس الكرطون" },
+  sizeOf: { piece: "مقاس الحبة", sheet: "مقاس الفاية", roll: "مقاس الرولو", carton: "مقاس الكرطون" },
   availability: { in_stock: "متوفر", low_stock: "قليل", out_of_stock: "ماكانش", on_order: "بالطلب" },
   material: { pvc: "PVC", spc: "SPC", wpc: "WPC", vinyl: "فينيل", aluminium: "ألومنيوم", wood: "خشب", mdf: "MDF" },
   category: { wall_decor: "ديكور حيط", floor: "أرضية", ceiling: "سقف", accessory: "إكسسوار وتشطيب" },
@@ -248,6 +249,9 @@ export function factLines(facts: ProductFacts, price: string | null, category: s
     const sell = facts.sellBy ? label(LABELS.sellBy, facts.sellBy) : "";
     if (sell) lines.push(`يتباع بـ: ${sell}${facts.qtyPerUnit ? ` (${facts.qtyPerUnit})` : ""}`);
     else if (facts.qtyPerUnit) lines.push(`شحال في الوحدة: ${facts.qtyPerUnit}`);
+  } else if (unit === "carton" && facts.qtyPerUnit) {
+    // What the calculator divides by: the square metres or pieces in a carton.
+    lines.push(`شحال في الوحدة: ${facts.qtyPerUnit}`);
   }
   if (facts.wholesalePrice) lines.push(`سعر الجملة: ${facts.wholesalePrice} دج${facts.wholesaleMin ? ` (أقل كمية: ${facts.wholesaleMin})` : ""}`);
   else if (facts.wholesaleMin) lines.push(`أقل كمية للجملة: ${facts.wholesaleMin}`);

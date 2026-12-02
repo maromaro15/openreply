@@ -101,6 +101,17 @@ export async function loadCatalogForBot(workspaceId: string): Promise<{
       related: product.related
         .filter((relation) => relation.related.status === "ACTIVE")
         .map((relation) => ({ id: relation.related.id, name: relation.related.name, note: relation.note })),
+      calc: {
+        price: product.price,
+        priceUnit: product.priceUnit,
+        lengthValue: product.lengthValue,
+        lengthUnit: product.lengthUnit,
+        widthValue: product.widthValue,
+        widthUnit: product.widthUnit,
+        sellBy: product.sellBy,
+        qtyPerUnit: product.qtyPerUnit,
+        colourPrices: product.variants.some((variant) => variant.price && variant.price !== product.price),
+      },
     })),
   };
 }

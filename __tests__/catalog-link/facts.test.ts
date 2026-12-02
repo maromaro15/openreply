@@ -71,7 +71,7 @@ function spoken(fields: Partial<IntakeProductInput>): ProductFacts {
   const sent = product(fields);
   const facts = factsOf(sent);
   if (sizeAsked(sent.priceUnit) === "width") Object.assign(facts, { lengthValue: null, lengthUnit: null });
-  if (!sellDetailsAsked(sent.priceUnit)) Object.assign(facts, { sellBy: null, qtyPerUnit: null });
+  if (!sellDetailsAsked(sent.priceUnit)) Object.assign(facts, { sellBy: null, qtyPerUnit: sent.priceUnit === "carton" ? facts.qtyPerUnit : null });
   if (sent.colours.length) facts.singleColour = false;
   // A card that is out of stock without saying so (the switch in the dashboard) has no word for it.
   if (sent.availability === undefined && fields.availability === undefined) facts.availability = "in_stock";
@@ -97,7 +97,7 @@ const FULL: Partial<IntakeProductInput> = {
 const WHOLESALE_LINE = /^(?:سعر الجملة|أقل كمية للجملة):/;
 
 describe("the form's answers, written as lines and read back", () => {
-  it.each([...PRICE_UNITS, "فاية", undefined])("a full card priced by %s comes back field for field, and reads the same once moved", (priceUnit) => {
+  it.each([...PRICE_UNITS, "طقم", undefined])("a full card priced by %s comes back field for field, and reads the same once moved", (priceUnit) => {
     for (const price of ["4500", undefined]) {
       for (const availability of [...AVAILABILITY, undefined]) {
         for (const stands of [...YES_SOME_NO, undefined]) {

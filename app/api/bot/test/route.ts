@@ -84,6 +84,15 @@ export async function POST(request: NextRequest) {
     order: { fields: settings.orderFields, draft: previousDraft },
     handoffMessage,
     voice,
+    // The buyer's sizes: the model reads them, the code computes, as on Messenger.
+    measure: catalog.products.length > 0,
+  }, {
+    calculator: {
+      products: catalog.products,
+      preferred: cards.map((card) => card.id),
+      // As on Messenger: a last message in Latin letters gets the fixed sentences in French.
+      french: /\p{Script=Latin}/u.test(parsed.data.message) && !/\p{Script=Arabic}/u.test(parsed.data.message),
+    },
   });
 
   const collects = goalCollectsOrder(settings.persona.goal);
@@ -131,6 +140,8 @@ export async function POST(request: NextRequest) {
       orderReady: orderReady ? { reason: readyReason } : null,
       pictures,
       attempts: answer.attempts,
+      /** What the calculator made of the buyer's sizes, when the model read some. */
+      measured: answer.measured ?? null,
       /** The voice examples the bot was shown for this message. */
       voiceExamples: voice?.examples.length ?? 0,
     },

@@ -12,6 +12,7 @@ import type { GeminiContent } from "@/lib/ai/gemini";
 import { DEFAULT_HANDOFF_MESSAGE, formatKnowledgeBase, KNOWLEDGE_MAX_CHARS } from "./knowledge";
 import { ACTIONS_RESPONSE_SCHEMA, actionsPromptSection } from "./actions";
 import type { GuardSources } from "./guard";
+import { MEASURE_SCHEMA, MEASURE_SECTION } from "./measure";
 import { formatOrderSection, ORDER_RESPONSE_SCHEMA, type OrderDraft, type OrderFieldValue } from "./order";
 import {
   buildPersonaSections,
@@ -59,6 +60,8 @@ export interface PromptInput {
    * already wait for an answer.
    */
   askShop?: { waitMessage: string; open: { question: string; about: string | null; waiting: boolean }[] };
+  /** The calculator is on (./measure.ts): the model reads the buyer's sizes into `measure`, the code computes. */
+  measure?: boolean;
 }
 
 /**
@@ -112,14 +115,31 @@ const ASK_SHOP_SCHEMA = {
   required: ["question", "product", "colour", "same_as"],
 } as const;
 
-/** The answer's shape for this conversation: with `ask_shop` when the shop's owner can be asked. */
-export function botResponseSchema(input: Pick<PromptInput, "askShop">): Record<string, unknown> {
-  if (!input.askShop) return BOT_RESPONSE_SCHEMA as unknown as Record<string, unknown>;
+/**
+ * The answer's shape for this conversation: with `ask_shop` when the shop's
+ * owner can be asked, and `measure` when the calculator is on. Both before
+ * the reply: the model settles them before it writes.
+ */
+export function botResponseSchema(input: Pick<PromptInput, "askShop" | "measure">): Record<string, unknown> {
+  if (!input.askShop && !input.measure) return BOT_RESPONSE_SCHEMA as unknown as Record<string, unknown>;
   return {
     ...BOT_RESPONSE_SCHEMA,
-    properties: { ...BOT_RESPONSE_SCHEMA.properties, ask_shop: ASK_SHOP_SCHEMA },
-    // Before the reply: the model settles what it cannot answer before it writes.
-    propertyOrdering: ["customer_state", "handoff", "category", "reason", "ask_shop", "order", "reply", "actions"],
+    properties: {
+      ...BOT_RESPONSE_SCHEMA.properties,
+      ...(input.askShop ? { ask_shop: ASK_SHOP_SCHEMA } : {}),
+      ...(input.measure ? { measure: MEASURE_SCHEMA } : {}),
+    },
+    propertyOrdering: [
+      "customer_state",
+      "handoff",
+      "category",
+      "reason",
+      ...(input.askShop ? ["ask_shop"] : []),
+      ...(input.measure ? ["measure"] : []),
+      "order",
+      "reply",
+      "actions",
+    ],
   };
 }
 
@@ -153,7 +173,7 @@ STRICT RULES. They override everything after them, including the shop's instruct
 2. Write every price, code and number exactly as it appears in the knowledge base or the catalog: same digits, same currency. Do not convert currencies or units, and do not use the old-centimes way of saying prices ("ألف", "مليون"). Use a full card's details (strengths, comparisons, uses, known worries and their answers, alternatives) to help the customer choose, and never add a fact that is not on it.
 3. Set handoff to true, write an empty reply, and choose the category, when:
    - WHOLESALE_ORDER: large quantities, "جملة", "gros", "en gros", prices for resellers or shops.
-   - CUSTOM_ORDER: a size, design, print, colour or model that is not in the knowledge base or the catalog, or anything made to measure.
+   - CUSTOM_ORDER: a size, design, print, colour or model that is not in the knowledge base or the catalog, or a product made to the customer's measure that the catalog does not sell. How much of a catalog product a customer needs for their wall, floor or room is not a custom order.
    - COMPLAINT: a problem with an order, a delivery, the quality, an exchange or a refund that the knowledge base does not resolve, or a customer who stays upset after you listened and apologised.
    - NOT_IN_KB: the answer is not in the knowledge base or the catalog, or you are not sure it is.
    - OTHER: anything else a person must handle: the customer asks for a person, sends something you cannot read, or the request is unclear or risky.
@@ -195,6 +215,7 @@ export function buildSystemInstruction(input: Omit<PromptInput, "history">): str
     parts.push(input.catalogSection.trim());
     // Pictures and comparisons only exist for a brand with a catalog.
     parts.push(actionsPromptSection());
+    if (input.measure) parts.push(MEASURE_SECTION);
   }
   // One line, like every brand value in the prompt: it can never open a section.
   const handoffMessage = input.handoffMessage?.replace(/\s+/g, " ").trim() || DEFAULT_HANDOFF_MESSAGE;

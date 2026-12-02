@@ -10,7 +10,7 @@
 import { prisma } from "@/lib/db/client";
 import { getBaseUrl } from "@/lib/env";
 import { isButtonUrl } from "@/lib/alerts/message";
-import { planActions, type ActionPlan, type ActionProduct } from "@/lib/bot/actions";
+import { planActions, type ActionCard, type ActionPlan, type ActionProduct } from "@/lib/bot/actions";
 import { cleanAttributeValues } from "@/lib/catalog/attributes";
 import { publicImagePath } from "@/lib/catalog/images";
 import type { FacebookConversation, FacebookPage } from "@/app/generated/prisma/client";
@@ -198,7 +198,36 @@ export async function sendBotActions(conversation: Conversation, rawActions: unk
   }
   const { plans, dropped } = planned;
   if (dropped.length) console.log(`[Facebook bot] ${conversation.id}: actions dropped`, dropped);
+  return { sent: await sendPlans(conversation, token, base, plans), dropped: dropped.length };
+}
 
+/**
+ * The models to choose from, one carousel card each with the code's own
+ * subtitle (size and price, lib/bot/measure.ts): «نحب هذا» confirms one.
+ * A product without a picture has no card; its name is in the question.
+ */
+export async function sendChoiceCards(conversation: Conversation, choices: { productId: string; subtitle: string }[]): Promise<number> {
+  const base = publicBaseUrl();
+  if (!base || choices.length === 0) return 0;
+  try {
+    const token = pageToken(conversation.page);
+    const products = await loadActionProducts(conversation.workspaceId);
+    const cards: ActionCard[] = choices.flatMap(({ productId, subtitle }) => {
+      const product = products.find((candidate) => candidate.id === productId);
+      return product?.imagePath
+        ? [{ title: product.name, subtitle, imagePath: product.imagePath, productId, variantCode: null, landingUrl: product.landingUrl }]
+        : [];
+    });
+    return cards.length ? await sendPlans(conversation, token, base, [{ type: "compare", cards }]) : 0;
+  } catch (error) {
+    // The question is out: no pictures this time.
+    console.warn(`[Facebook bot] ${conversation.id}: choice cards skipped:`, error instanceof Error ? error.message : error);
+    return 0;
+  }
+}
+
+/** The plans' carousels, in order; how many went out. Stops at the first failure. */
+async function sendPlans(conversation: Conversation, token: string, base: string, plans: ActionPlan[]): Promise<number> {
   const { pageId } = conversation.page;
   const psid = conversation.psid;
   const sendCards = (message: Parameters<typeof sendTemplateMessage>[2]["message"]) => (metadata: string) =>
@@ -207,7 +236,7 @@ export async function sendBotActions(conversation: Conversation, rawActions: unk
   let sent = 0;
   const stop = (error: unknown) => {
     console.warn(`[Facebook bot] ${conversation.id}: actions stopped:`, error instanceof Error ? error.message : error);
-    return { sent, dropped: dropped.length };
+    return sent;
   };
   for (const plan of plans) {
     const cards = cardsOf(plan, base);
@@ -243,5 +272,5 @@ export async function sendBotActions(conversation: Conversation, rawActions: unk
       }
     }
   }
-  return { sent, dropped: dropped.length };
+  return sent;
 }

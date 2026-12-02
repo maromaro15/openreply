@@ -137,7 +137,12 @@ function aboutOf(asked: { product: string; colour: string }, products: CatalogPr
  * The question as a recipient reads it: the product, the colour, the category, then the buyer's own words.
  * `closed` is who settled it: the message then says so instead of asking for an answer.
  */
-export function questionHtml(question: Pick<OwnerQuestion, "productName" | "colour" | "category">, buyerText: string, closed?: string): string {
+export function questionHtml(
+  question: Pick<OwnerQuestion, "productName" | "colour" | "category">,
+  buyerText: string,
+  closed?: string,
+  note?: string
+): string {
   const line = (label: string, value: string | null) => (value ? `${label}: ${escapeTelegramHtml(value)}` : null);
   return [
     "❓ <b>سؤال من زبون</b>",
@@ -147,6 +152,7 @@ export function questionHtml(question: Pick<OwnerQuestion, "productName" | "colo
     line("الفئة", question.category),
     "",
     `«${escapeTelegramHtml(buyerText)}»`,
+    ...(note ? [`ℹ️ ${escapeTelegramHtml(note)}`] : []),
     "",
     closed ? `✓ <b>تسكّر</b>: ${escapeTelegramHtml(closed)}` : "جاوب بـ Reply على هذي الرسالة.",
   ]
@@ -158,14 +164,14 @@ export function questionHtml(question: Pick<OwnerQuestion, "productName" | "colo
  * The question to every recipient that does not have it yet. One failing
  * chat never holds up the others. Returns how many chats hold it now.
  */
-async function sendQuestion(setup: AskSetup, question: OwnerQuestion, buyerText: string): Promise<number> {
+async function sendQuestion(setup: AskSetup, question: OwnerQuestion, buyerText: string, note?: string): Promise<number> {
   const held = new Set(
     (await prisma.ownerQuestionMessage.findMany({ where: { questionId: question.id }, select: { chatId: true } })).map((row) => row.chatId)
   );
   for (const { chatId } of setup.recipients) {
     if (held.has(chatId)) continue;
     try {
-      const { messageId } = await telegramSendMessage(setup.token, { chatId, html: questionHtml(question, buyerText) });
+      const { messageId } = await telegramSendMessage(setup.token, { chatId, html: questionHtml(question, buyerText, undefined, note) });
       if (messageId) {
         await prisma.ownerQuestionMessage.create({ data: { workspaceId: question.workspaceId, questionId: question.id, chatId, messageId } });
       }
@@ -207,6 +213,8 @@ export async function askOwner(input: {
   /** The open questions the model was shown, in the order it saw them. */
   open: OpenQuestion[];
   products: CatalogProduct[];
+  /** A line for the owner under the question: what the card lacks for the bot to answer alone. */
+  note?: string;
 }): Promise<AskOutcome> {
   const { setup, conversation, output, partial, open } = input;
   const buyerText = input.buyerText.trim().slice(0, 1000);
@@ -258,7 +266,7 @@ export async function askOwner(input: {
   // A retried job, after the question was answered or handed off: nothing more to send.
   if (question.status !== "OPEN") return asking;
 
-  if ((await sendQuestion(setup, question, buyerText)) === 0) {
+  if ((await sendQuestion(setup, question, buyerText, input.note)) === 0) {
     await prisma.ownerQuestion.updateMany({ where: { id: question.id, status: "OPEN" }, data: { status: "HANDED_OFF" } });
     return { kind: "unreachable" };
   }

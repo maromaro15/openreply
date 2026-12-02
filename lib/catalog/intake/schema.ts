@@ -50,7 +50,7 @@ export const PANEL_LIMITS: FormLimits = {
   category: 80,
 };
 
-export const PRICE_UNITS = ["piece", "sqm", "linear_m", "roll", "carton"] as const;
+export const PRICE_UNITS = ["piece", "sheet", "sqm", "linear_m", "roll", "carton"] as const;
 export const AVAILABILITY = ["in_stock", "low_stock", "out_of_stock", "on_order"] as const;
 export const MATERIALS = ["pvc", "spc", "wpc", "vinyl", "aluminium", "wood", "mdf"] as const;
 export const CATEGORIES = ["wall_decor", "floor", "ceiling", "accessory"] as const;

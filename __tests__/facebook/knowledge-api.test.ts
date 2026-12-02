@@ -234,6 +234,8 @@ describe("/api/bot/test", () => {
       orderReady: null,
       pictures: null,
       attempts: 1,
+      // No size was read: the calculator had nothing to say.
+      measured: null,
       voiceExamples: 0,
     });
     const prompt = ai.generateJson.mock.calls[0][0];

@@ -10,6 +10,7 @@
  *
  * Pure functions: no database, no network, no environment.
  */
+import type { CalcCard } from "./calc";
 import { MAX_CODE_LENGTH, normalizeCode } from "./codes";
 
 export interface CatalogAttribute {
@@ -44,6 +45,8 @@ export interface CatalogProduct {
   objections: { question: string; answer: string }[];
   variants: CatalogVariant[];
   related: { id: string; name: string; note: string | null }[];
+  /** What the calculator reads (lib/catalog/calc.ts); never written on the card as such. */
+  calc?: CalcCard;
 }
 
 export const DEFAULT_MAX_FULL_CARDS = 8;
