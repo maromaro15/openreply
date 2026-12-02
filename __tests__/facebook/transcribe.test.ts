@@ -252,7 +252,7 @@ describe("the Gemini request", () => {
     expect(result).toEqual({ transcript: "سلام عليكم، شحال الروبة؟", mimeType: "audio/mpeg", converted: false });
     expect(generate).toHaveBeenCalledTimes(1);
     expect(generate.mock.calls[0][0]).toEqual({
-      model: "gemini-flash-latest",
+      model: "gemini-3.8-flash",
       contents: [
         {
           role: "user",

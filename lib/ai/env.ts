@@ -4,7 +4,10 @@
  */
 import { readIntEnv } from "@/lib/facebook/env";
 
-export const DEFAULT_GEMINI_MODEL = "gemini-flash-latest";
+/** A fixed name: "gemini-flash-latest" moves to another model without a word (docs/bot-map.md, section 9). */
+export const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
+/** Answers the customer when the chat model is slow or down: lighter, and served apart from it. */
+export const DEFAULT_GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite";
 
 /** The transcription instruction, word for word as asked. */
 export const DEFAULT_TRANSCRIBE_PROMPT =
@@ -26,6 +29,12 @@ export function getGoogleApiKey(): string | null {
 
 export function getGeminiChatModel(): string {
   return modelName(read("GEMINI_CHAT_MODEL"));
+}
+
+/** The model asked when the chat model does not answer in time. Null when turned off (GEMINI_FALLBACK_MODEL=none). */
+export function getGeminiFallbackModel(): string | null {
+  const value = read("GEMINI_FALLBACK_MODEL");
+  return value?.toLowerCase() === "none" ? null : modelName(value ?? DEFAULT_GEMINI_FALLBACK_MODEL);
 }
 
 export function getGeminiTranscribeModel(): string {

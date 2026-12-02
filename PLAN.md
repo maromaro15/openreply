@@ -1645,8 +1645,9 @@ model TelegramChatSeen { workspaceId String; chatId String; title String?; type 
 | `FACEBOOK_WEBHOOK_RETENTION_DAYS` | `30` | مدة حفظ الأحداث الخام |
 | `FACEBOOK_HUMAN_AGENT_TAG` | `false` | السماح برد الإنسان حتى 7 أيام (يحتاج موافقة Meta) |
 | `GOOGLE_API_KEY` | — | مفتاح Gemini |
-| `GEMINI_CHAT_MODEL` | `gemini-flash-latest` | موديل البوت |
-| `GEMINI_TRANSCRIBE_MODEL` | `gemini-flash-latest` | موديل التفريغ |
+| `GEMINI_CHAT_MODEL` | `gemini-3.8-flash` | موديل البوت (اسم ثابت، ماشي `-latest`) |
+| `GEMINI_FALLBACK_MODEL` | `gemini-3.5-flash-lite` | يجاوب كي موديل البوت ما يجاوبش في 12 ثانية. `none` يطفّيه |
+| `GEMINI_TRANSCRIBE_MODEL` | `gemini-3.8-flash` | موديل التفريغ |
 | `GEMINI_VISION_MODEL` | موديل البوت | موديل قراءة صور الزبائن (المرحلة 12) |
 | `GEMINI_TRANSCRIBE_PROMPT` | نصك حرفياً | تعليمة التفريغ |
 | `BOT_DEBOUNCE_MS` | `7000` | انتظار تجميع الرسائل |

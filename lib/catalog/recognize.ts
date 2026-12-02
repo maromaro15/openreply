@@ -8,7 +8,7 @@
  * recognised by its picture alone is always a question first.
  */
 import type { ImageMatch, ImageReading } from "@/lib/ai/vision";
-import { MAX_CODE_LENGTH, normalizeCode } from "./codes";
+import { foldText, MAX_CODE_LENGTH, normalizeCode } from "./codes";
 import type { CodeMatch } from "./products";
 
 /** findByCodeKey bound to a workspace. */
@@ -164,8 +164,27 @@ function joinOr(items: string[]): string {
   return items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} or ${items[items.length - 1]}`;
 }
 
-/** One English line for the bot's prompt. Every catalogue value is quoted, so no digit stands outside «». */
-export function recognitionPromptLine(recognition: Recognition): string {
+/**
+ * Where «تقصد…؟» stands for a product in a conversation, read by the code:
+ * the customer said yes (or named the product in writing), said no, or was
+ * asked and answered neither.
+ */
+export type PhotoAnswer = "yes" | "no" | "asked";
+
+const COLOUR_NOT_SEEN = "The photo does not tell the colour: ask for the colour or its code in writing when the answer depends on it.";
+
+/**
+ * One English line for the bot's prompt. Every catalogue value is quoted, so no digit stands outside «».
+ * `answer`: for a product known by its picture alone, what the customer already said about it;
+ * "asked" is for a later photo of a product they were asked about once.
+ */
+export function recognitionPromptLine(recognition: Recognition, answer?: PhotoAnswer): string {
+  if (recognition.kind === "unsure" && answer) {
+    const name = quoted(recognition.productName);
+    if (answer === "yes") return `The customer's photo shows ${name}, the product they already named or confirmed in this conversation: do not ask them to confirm it again. ${COLOUR_NOT_SEEN}`;
+    if (answer === "no") return `The customer said their photo is not ${name}: suggest no other product from it. They are asked for the code written in the post.`;
+    return `The customer's photo may show ${name}. They were already asked once whether they mean it: do not ask it again. Go by what they answered then; unless they said it is not that product, take it as that product. ${COLOUR_NOT_SEEN}`;
+  }
   switch (recognition.kind) {
     case "match": {
       const colour = recognition.variant ? colourOf(recognition.variant.code, recognition.variant.name) : "";
@@ -179,7 +198,7 @@ export function recognitionPromptLine(recognition: Recognition): string {
       return `The customer's photo could be ${joinOr(options)}: ask which one before answering.`;
     }
     case "unsure":
-      return `The customer's photo may show ${quoted(recognition.productName)}, and the customer is asked to confirm it: it is that product only once they say so. If they say it is not, ask for the code written in the post and suggest no other product. The photo does not tell the colour: ask for the colour or its code in writing when the answer depends on it.`;
+      return `The customer's photo may show ${quoted(recognition.productName)}, and the customer is asked to confirm it: it is that product only once they say so. If they say it is not, ask for the code written in the post and suggest no other product. ${COLOUR_NOT_SEEN}`;
     case "close":
       return `The customer's photo could be ${joinOr(recognition.options.map((option) => quoted(option.productName)))} and the pictures cannot tell which: the customer is asked for the code written in the post. Without a code, hand off.`;
     case "none":
@@ -195,6 +214,27 @@ export function recognitionPromptLine(recognition: Recognition): string {
 }
 
 // ─── The bot's own words ────────────────────────────────────────────────────
+
+const YES = new Set([
+  "ايه", "اه", "اي", "ايوه", "نعم", "واه", "هيه", "صح", "هو", "هذا هو", "هاذا هو", "هداك هو", "ايه هو", "نعم هو",
+  "oui", "wi", "ih", "eh", "ah", "wah", "yes", "exact", "exactement", "c est ca",
+]);
+const NO = new Set([
+  "لا", "لالا", "لا لا", "ماشي هو", "لا ماشي هو", "ماشي هذا", "لا ماشي هذا", "خاطي", "لا خاطي",
+  "non", "no", "la", "lala", "la la", "pas ca", "c est pas ca", "non c est pas ca",
+]);
+
+/**
+ * A bare yes or no, as customers write it after «تقصد…؟» («اييييه», "Ouii", «لا لا»).
+ * Anything longer or less plain is null: the model reads that.
+ */
+export function yesOrNo(text: string): "yes" | "no" | null {
+  const said = foldText(text)
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .replace(/(\p{L})\1+/gu, "$1")
+    .trim();
+  return YES.has(said) ? "yes" : NO.has(said) ? "no" : null;
+}
 
 /**
  * What the bot says about a photo by itself, in fixed words: the model is not

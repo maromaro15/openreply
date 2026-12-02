@@ -90,7 +90,7 @@ describe("the request", () => {
   });
 
   it("reads its settings from the environment", () => {
-    expect(getGeminiChatModel()).toBe("gemini-flash-latest");
+    expect(getGeminiChatModel()).toBe("gemini-3.8-flash");
     vi.stubEnv("GEMINI_CHAT_MODEL", "models/gemini-2.5-flash");
     expect(getGeminiChatModel()).toBe("gemini-2.5-flash");
     expect(getGeminiTranscribePrompt()).toBe(

@@ -31,6 +31,17 @@ function objectionList(value: Prisma.JsonValue): { question: string; answer: str
   });
 }
 
+/**
+ * The wholesale price is the team's to give: the bot is not shown the lines
+ * the catalog form writes for it (lib/catalog/intake/map.ts), so it can
+ * neither quote it nor pass the guard with it.
+ */
+export function withoutWholesale(description: string | null): string | null {
+  if (!description) return description;
+  const kept = description.split("\n").filter((line) => !/^\s*(?:سعر الجملة|أقل كمية للجملة)\s*:/.test(line));
+  return kept.join("\n").trim() || null;
+}
+
 export async function loadCatalogForBot(workspaceId: string): Promise<{
   attributes: CatalogAttribute[];
   products: CatalogProduct[];
@@ -70,7 +81,7 @@ export async function loadCatalogForBot(workspaceId: string): Promise<{
       available: product.available,
       landingUrl: product.landingUrl,
       category: productCategory(product),
-      description: product.description,
+      description: withoutWholesale(product.description),
       howToUse: product.howToUse,
       attributes: attributeValues(product.attributes),
       strengths: product.strengths,

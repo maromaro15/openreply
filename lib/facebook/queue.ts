@@ -69,6 +69,8 @@ export interface FacebookBotReplyJob {
   triggerMid: string;
   /** How many times the job waited for a voice message to be transcribed. */
   waits?: number;
+  /** How many times the turn was put back because the AI service did not answer. */
+  aiRetries?: number;
 }
 
 export const FB_BOT_RESUME_JOB = "fb-bot-resume";
@@ -77,7 +79,7 @@ export const FB_BOT_RESUME_JOB = "fb-bot-resume";
  * A customer wrote while a person has the conversation: once the brand's
  * delay passes, the bot takes it back if nobody from the team answered.
  */
-export type FacebookBotResumeJob = Omit<FacebookBotReplyJob, "waits">;
+export type FacebookBotResumeJob = Omit<FacebookBotReplyJob, "waits" | "aiRetries">;
 
 export const FB_TRANSCRIBE_JOB = "fb-transcribe";
 

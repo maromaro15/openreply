@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { answerCustomer, rewriteRequest } from "../../lib/bot/answer";
+import { GeminiError } from "../../lib/ai/gemini";
 import { readCustomer } from "../../lib/bot/classify";
 import { GUARD_REASONS } from "../../lib/bot/guard";
 import { BOT_RESPONSE_SCHEMA, buildSystemInstruction, guardSources, type PromptInput } from "../../lib/bot/prompt";
@@ -79,6 +80,69 @@ describe("the guard's two sources", () => {
     expect(sources.brand).not.toContain("c'est 4000 DA ? mon numéro 0550123456");
     expect(sources.brand).not.toContain("Le prix est 4500 DA.");
     expect(sources.conversation).toEqual(["c'est 4000 DA ? mon numéro 0550123456", "Le prix est 4500 DA."]);
+  });
+});
+
+describe("the two models (docs/bot-map.md, section 9)", () => {
+  const good = generated(answer({ reply: "Le prix est 4500 DA." }));
+  const late = () => new GeminiError("Gemini did not answer in time", "unavailable");
+
+  it("asks the pinned chat model first, thinking little, for 12 seconds and once", async () => {
+    const generate = vi.fn().mockResolvedValue(good);
+    const result = await answerCustomer(INPUT, { generate });
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(generate.mock.calls[0][0]).toMatchObject({ model: "gemini-3.8-flash", thinking: "low", timeoutMs: 12_000, maxAttempts: 1 });
+    expect(result).toMatchObject({ decision: { kind: "reply" }, model: "gemini-3.8-flash", attempts: 1 });
+    expect(result.ms).toBeGreaterThanOrEqual(0);
+  });
+
+  it("when it does not answer in time, the fallback model answers with what is left of the 45 seconds", async () => {
+    const generate = vi.fn().mockRejectedValueOnce(late()).mockResolvedValueOnce(good);
+    const result = await answerCustomer(INPUT, { generate });
+    const second = generate.mock.calls[1][0];
+    expect(second).toMatchObject({ model: "gemini-3.5-flash-lite", thinking: "low", maxAttempts: 1 });
+    expect(second.timeoutMs).toBeGreaterThan(30_000);
+    expect(second.timeoutMs).toBeLessThanOrEqual(45_000);
+    expect(second.systemInstruction).toBe(generate.mock.calls[0][0].systemInstruction);
+    expect(result).toMatchObject({ decision: { kind: "reply", text: "Le prix est 4500 DA." }, model: "gemini-3.5-flash-lite", error: null });
+  });
+
+  it("a rewrite is asked of the model that answered", async () => {
+    const generate = vi
+      .fn()
+      .mockRejectedValueOnce(late())
+      .mockResolvedValueOnce(generated(answer({ reply: "Oui, 4000 DA." })))
+      .mockResolvedValueOnce(good);
+    const result = await answerCustomer(INPUT, { generate });
+    expect(generate.mock.calls.map(([options]) => options.model)).toEqual(["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.5-flash-lite"]);
+    expect(result).toMatchObject({ decision: { kind: "reply" }, attempts: 2, model: "gemini-3.5-flash-lite" });
+  });
+
+  it("both silent: a handoff that says so, and no model", async () => {
+    const generate = vi.fn().mockRejectedValue(late());
+    const result = await answerCustomer(INPUT, { generate });
+    expect(generate).toHaveBeenCalledTimes(2);
+    expect(result).toMatchObject({ decision: { kind: "handoff", category: "OTHER", source: "system", detail: "unavailable" }, model: null });
+  });
+
+  it("an answer the other model would give the same way is not asked twice", async () => {
+    const generate = vi.fn().mockRejectedValue(new GeminiError("Gemini did not return valid JSON", "invalid_response"));
+    expect((await answerCustomer(INPUT, { generate })).decision).toMatchObject({ kind: "handoff", detail: "invalid_response" });
+    expect(generate).toHaveBeenCalledTimes(1);
+  });
+
+  it("with GEMINI_FALLBACK_MODEL=none, the chat model alone has the 45 seconds; both names can be set", async () => {
+    vi.stubEnv("GEMINI_FALLBACK_MODEL", "none");
+    const generate = vi.fn().mockRejectedValue(late());
+    await answerCustomer(INPUT, { generate });
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(generate.mock.calls[0][0]).toMatchObject({ model: "gemini-3.8-flash", timeoutMs: 45_000 });
+
+    vi.stubEnv("GEMINI_CHAT_MODEL", "models/gemini-a");
+    vi.stubEnv("GEMINI_FALLBACK_MODEL", "gemini-b");
+    generate.mockClear();
+    await answerCustomer(INPUT, { generate });
+    expect(generate.mock.calls.map(([options]) => options.model)).toEqual(["gemini-a", "gemini-b"]);
   });
 });
 

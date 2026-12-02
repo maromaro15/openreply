@@ -41,7 +41,7 @@ afterEach(() => {
 
 describe("vision settings", () => {
   it("uses the chat model unless a vision model is set", () => {
-    expect(getGeminiVisionModel()).toBe("gemini-flash-latest");
+    expect(getGeminiVisionModel()).toBe("gemini-3.8-flash");
     vi.stubEnv("GEMINI_CHAT_MODEL", "gemini-chat-x");
     expect(getGeminiVisionModel()).toBe("gemini-chat-x");
     vi.stubEnv("GEMINI_VISION_MODEL", " models/gemini-vision-y ");

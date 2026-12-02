@@ -17,7 +17,7 @@ export const DEFAULT_HANDOFF_MESSAGE = "نرجعولك";
 export const DEFAULT_BUSY_MESSAGE = "الفريق مشغول ضرك، نتصلو بيك من بعد";
 /** What a buyer is told while the brand owner is asked on Telegram (change 4). */
 export const DEFAULT_ASK_OWNER_MESSAGE = "نتأكد لك من عند المسؤول ونرد عليك هنا. وإذا عندك سؤال آخر راني معاك.";
-export const DEFAULT_RESUME_AFTER_MINUTES = 20;
+export const DEFAULT_RESUME_AFTER_MINUTES = 10;
 export const DEFAULT_RESUME_AFTER_MESSAGES = 3;
 /** Past this size the interface warns: long prompts are slower and costlier. */
 export const KNOWLEDGE_WARN_CHARS = 60_000;

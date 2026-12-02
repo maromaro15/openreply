@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Job } from "bullmq";
 
 /** The bot takes a conversation back when nobody from the team answers. */
@@ -13,7 +13,7 @@ const db = vi.hoisted(() => {
   return db;
 });
 const queue = vi.hoisted(() => ({ add: vi.fn() }));
-const settings = vi.hoisted(() => ({ value: { enabled: true, resumeAfterMinutes: 20, resumeAfterMessages: 3 } }));
+const settings = vi.hoisted(() => ({ value: { enabled: true, resumeAfterMinutes: 10, resumeAfterMessages: 3 } }));
 vi.mock("@/lib/db/client", () => ({ prisma: db }));
 vi.mock("@/lib/bot/knowledge", () => ({ getBotSettings: async () => settings.value }));
 vi.mock("@/lib/facebook/queue", async (importOriginal) => ({
@@ -22,7 +22,7 @@ vi.mock("@/lib/facebook/queue", async (importOriginal) => ({
 }));
 
 import { processBotResumeJob, scheduleBotResume } from "../../lib/facebook/bot-resume";
-import { botReplyJobId, botResumeJobId, FB_BOT_REPLY_JOB, FB_BOT_RESUME_JOB, type FacebookBotResumeJob } from "../../lib/facebook/queue";
+import { botResumeJobId, FB_BOT_REPLY_JOB, FB_BOT_RESUME_JOB, type FacebookBotResumeJob } from "../../lib/facebook/queue";
 
 const PAGE = { id: "fp_1", workspaceId: "ws_a", status: "ACTIVE", botEnabled: true };
 const TOOK_OVER = new Date("2026-11-26T10:00:00Z");
@@ -34,7 +34,7 @@ function job(): Job<FacebookBotResumeJob> {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  settings.value = { enabled: true, resumeAfterMinutes: 20, resumeAfterMessages: 3 };
+  settings.value = { enabled: true, resumeAfterMinutes: 10, resumeAfterMessages: 3 };
   db.facebookConversation.findUnique.mockImplementation(async (args: { include?: unknown }) =>
     args.include ? { ...CONVERSATION, workspaceId: "ws_a", facebookPageId: "fp_1", page: PAGE } : { workspaceId: "ws_a", ...CONVERSATION, handoffCategory: null }
   );
@@ -48,51 +48,49 @@ beforeEach(() => {
 });
 
 describe("a customer writes while the team has the conversation", () => {
-  it("queues the return for the brand's delay", async () => {
+  const resumeJob = (delay: number) => [
+    FB_BOT_RESUME_JOB,
+    { facebookPageId: "fp_1", conversationId: "conv_1", triggerMid: "m_in_5" },
+    { jobId: botResumeJobId("conv_1", "m_in_5"), delay },
+  ];
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("queues the return for the brand's delay, counted from when the team took the conversation", async () => {
+    vi.setSystemTime(new Date("2026-11-26T10:01:00Z"));
     await scheduleBotResume(PAGE, CONVERSATION, "m_in_5");
-    expect(db.facebookMessage.count.mock.calls[0][0].where).toEqual({
-      conversationId: "conv_1",
-      direction: "INBOUND",
-      sentAt: { gt: TOOK_OVER },
-    });
-    expect(queue.add).toHaveBeenCalledWith(
-      FB_BOT_RESUME_JOB,
-      { facebookPageId: "fp_1", conversationId: "conv_1", triggerMid: "m_in_5" },
-      { jobId: botResumeJobId("conv_1", "m_in_5"), delay: 20 * 60_000 }
-    );
+    expect(queue.add.mock.calls).toEqual([resumeJob(9 * 60_000)]);
     expect(db.facebookConversation.updateMany).not.toHaveBeenCalled();
   });
 
-  it("gives it back to the bot at once on the third message in a row, keeping the order so far", async () => {
-    db.facebookMessage.count.mockResolvedValue(3);
-    await scheduleBotResume(PAGE, CONVERSATION, "m_in_5");
-    const update = db.facebookConversation.updateMany.mock.calls[0][0];
-    expect(update.data).toMatchObject({ mode: "BOT", modeReason: "AUTO_RESUME", needsHuman: false, handoffCategory: null });
-    expect(update.data).not.toHaveProperty("orderDraft");
-    expect(db.facebookConversationEvent.create).toHaveBeenCalledWith({
-      data: { workspaceId: "ws_a", conversationId: "conv_1", type: "RETURNED_TO_BOT", actorUserId: null, reason: "AUTO_RESUME" },
-    });
-    expect(queue.add).toHaveBeenCalledWith(
-      FB_BOT_REPLY_JOB,
-      { facebookPageId: "fp_1", conversationId: "conv_1", triggerMid: "m_in_5" },
-      expect.objectContaining({ jobId: botReplyJobId("conv_1", "m_in_5") })
-    );
-  });
-
-  it("counts from the team's last reply when it is newer than the takeover", async () => {
-    const replied = new Date("2026-11-26T10:03:00Z");
+  it("counts from the team's last message: a team that wrote a minute ago is not talked over, whatever the customer sends", async () => {
+    const replied = new Date("2026-11-26T10:30:00Z");
     db.facebookMessage.findFirst.mockImplementation(async (args: { where: { direction: string } }) =>
       args.where.direction === "OUTBOUND" ? { sentAt: replied } : { mid: "m_in_5" }
     );
+    vi.setSystemTime(new Date("2026-11-26T10:31:00Z"));
+    // The customer's third message in a row changes nothing: the old rule is gone.
+    db.facebookMessage.count.mockResolvedValue(3);
     await scheduleBotResume(PAGE, CONVERSATION, "m_in_5");
-    expect(db.facebookMessage.count.mock.calls[0][0].where.sentAt).toEqual({ gt: replied });
+    expect(queue.add.mock.calls).toEqual([resumeJob(9 * 60_000)]);
+    expect(db.facebookConversation.updateMany).not.toHaveBeenCalled();
   });
 
-  it("does nothing when both rules are off (0)", async () => {
-    settings.value = { enabled: true, resumeAfterMinutes: 0, resumeAfterMessages: 0 };
+  it("comes back at once when the team has been quiet for longer than the delay", async () => {
+    vi.setSystemTime(new Date("2026-11-26T12:00:00Z"));
+    await scheduleBotResume(PAGE, CONVERSATION, "m_in_5");
+    expect(queue.add.mock.calls).toEqual([resumeJob(0)]);
+  });
+
+  it("does nothing when the rule is off (0)", async () => {
+    settings.value = { enabled: true, resumeAfterMinutes: 0, resumeAfterMessages: 3 };
     await scheduleBotResume(PAGE, CONVERSATION, "m_in_5");
     expect(queue.add).not.toHaveBeenCalled();
-    expect(db.facebookMessage.count).not.toHaveBeenCalled();
   });
 });
 

@@ -101,7 +101,7 @@ describe("/api/bot/settings", () => {
     expect(body.data).toMatchObject({
       role: "MEMBER",
       settings: { enabled: false, businessName: null, instructions: null, handoffMessage: "نرجعولك" },
-      ai: { configured: false, model: "gemini-flash-latest" },
+      ai: { configured: false, model: "gemini-3.8-flash" },
       pages: [{ id: "fp_1", name: "Lina Outlet", botEnabled: true }],
     });
     expect(db.facebookPage.findMany.mock.calls[0][0].where).toEqual({ workspaceId: "ws_a", status: { not: "DISCONNECTED" } });

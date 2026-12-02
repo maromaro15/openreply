@@ -145,12 +145,12 @@ describe("the photo job", () => {
 
   it("keeps what the reading cost with the result", async () => {
     await processRecognizeJob(job());
-    expect(saved()[0].usage).toEqual({ model: "gemini-flash-latest", requests: 0, promptTokens: 0, outputTokens: 0, thoughtsTokens: 0 });
+    expect(saved()[0].usage).toEqual({ model: "gemini-3.8-flash", requests: 0, promptTokens: 0, outputTokens: 0, thoughtsTokens: 0 });
     // The mocked readings above call no model; the counting itself:
     const counted = meter(async () => ({ data: {}, result: { text: "{}", finishReason: "STOP", usage: { promptTokens: 1600, outputTokens: 40, thoughtsTokens: 90 } } }));
     await counted.generate({ model: "m", contents: [], responseSchema: {} });
     await counted.generate({ model: "m", contents: [], responseSchema: {} });
-    expect(counted.usage).toEqual({ model: "gemini-flash-latest", requests: 2, promptTokens: 3200, outputTokens: 80, thoughtsTokens: 180 });
+    expect(counted.usage).toEqual({ model: "gemini-3.8-flash", requests: 2, promptTokens: 3200, outputTokens: 80, thoughtsTokens: 180 });
     const none = meter(async () => ({ data: {}, result: { text: "{}", finishReason: "STOP", usage: null } }));
     await none.generate({ model: "m", contents: [], responseSchema: {} });
     expect(none.usage).toMatchObject({ requests: 1, promptTokens: 0 });

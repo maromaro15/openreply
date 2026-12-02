@@ -1,10 +1,9 @@
 /**
- * The bot takes a conversation back from the team when nobody answers the
- * customer: after the brand's delay (resumeAfterMinutes) since a customer
- * message, or once the customer sent resumeAfterMessages messages in a row.
- * Zero turns a rule off. Back with the bot, anything it cannot answer gets
- * the brand's "the team is busy" message and alerts the team again
- * (handoffMessageFor in ./bot-reply.ts).
+ * The bot takes a conversation back from the team when a customer's message
+ * waits and nobody from the team has written for the brand's delay
+ * (resumeAfterMinutes), counted from the team's last message or from when it
+ * took the conversation: never while the team is answering. Zero turns it
+ * off. Back with the bot, anything it cannot answer alerts the team again.
  */
 import type { Job } from "bullmq";
 import type { FacebookPage } from "@/app/generated/prisma/client";
@@ -60,31 +59,20 @@ export async function scheduleBotResume(
   mid: string
 ): Promise<void> {
   const settings = await getBotSettings(page.workspaceId);
-  if (!settings.enabled) return;
-  if (settings.resumeAfterMessages > 0) {
-    const since = await teamLastActedAt(conversation);
-    const unanswered = await prisma.facebookMessage.count({
-      where: {
-        conversationId: conversation.id,
-        direction: "INBOUND",
-        ...(since ? { sentAt: { gt: since } } : {}),
-      },
-    });
-    if (unanswered >= settings.resumeAfterMessages) {
-      await resume(page, conversation.id);
-      return;
+  if (!settings.enabled || settings.resumeAfterMinutes <= 0) return;
+  // The team's own quiet time: a team that wrote a minute ago is still there.
+  const since = (await teamLastActedAt(conversation))?.getTime() ?? Date.now();
+  await getFacebookQueue().add(
+    FB_BOT_RESUME_JOB,
+    { facebookPageId: page.id, conversationId: conversation.id, triggerMid: mid },
+    {
+      jobId: botResumeJobId(conversation.id, mid),
+      delay: Math.max(0, since + settings.resumeAfterMinutes * 60_000 - Date.now()),
     }
-  }
-  if (settings.resumeAfterMinutes > 0) {
-    await getFacebookQueue().add(
-      FB_BOT_RESUME_JOB,
-      { facebookPageId: page.id, conversationId: conversation.id, triggerMid: mid },
-      { jobId: botResumeJobId(conversation.id, mid), delay: settings.resumeAfterMinutes * 60_000 }
-    );
-  }
+  );
 }
 
-/** The delay since a customer message passed: back to the bot, unless the team answered or acted since. */
+/** The team stayed quiet for the delay: back to the bot, unless the team answered or acted since the message. */
 export async function processBotResumeJob(job: Job<FacebookBotResumeJob>): Promise<BotResumeOutcome> {
   const { conversationId, triggerMid, facebookPageId } = job.data;
   const conversation = await prisma.facebookConversation.findUnique({

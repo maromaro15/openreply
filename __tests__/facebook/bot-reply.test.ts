@@ -66,6 +66,7 @@ vi.mock("@/lib/facebook/queue", async (importOriginal) => ({
 import { FacebookApiError } from "../../lib/facebook/graph";
 import { GeminiError } from "../../lib/ai/gemini";
 import {
+  AI_RETRY_DELAY_MS,
   MAX_BOT_REPLIES_PER_HOUR,
   MAX_TRANSCRIPT_WAITS,
   processBotReplyJob,
@@ -250,7 +251,7 @@ describe("scheduling the bot's turn (the debounce)", () => {
     db.facebookConversation.findUnique.mockResolvedValue({ ...s.conversation, mode: "HUMAN", userName: "A" });
     await processMessageJob(message());
     expect(queue.add.mock.calls).toEqual([
-      ["fb-bot-resume", { facebookPageId: "fp_1", conversationId: "conv_1", triggerMid: "m_in_9" }, expect.objectContaining({ delay: 20 * 60_000 })],
+      ["fb-bot-resume", { facebookPageId: "fp_1", conversationId: "conv_1", triggerMid: "m_in_9" }, expect.objectContaining({ delay: 10 * 60_000 })],
     ]);
   });
 });
@@ -378,14 +379,44 @@ describe("handing the conversation to a person", () => {
     expect(graph.sendMessage.mock.calls.map((call) => call[2].text)).toEqual(["كاين من S حتى XL، وعلى التوصيل لسطيف\nنرجعولك"]);
   });
 
-  it("back after nobody from the team answered: the busy message instead, and the team is alerted", async () => {
+  it("back after nobody from the team answered: the same one sentence, and the team is alerted", async () => {
     s.conversation = { ...s.conversation, modeReason: "AUTO_RESUME" } as typeof s.conversation;
     s.settings = { ...s.settings, busyMessage: "الفريق مشغول ضرك، نتصلو بيك من بعد" } as typeof s.settings;
     modelSays({ handoff: true, category: "NOT_IN_KB", reason: "سؤال على الضمان", reply: "" });
     await expect(processBotReplyJob(job())).resolves.toBe("handed_off");
     expectHandoff("NOT_IN_KB", "سؤال على الضمان");
-    expect(graph.sendMessage.mock.calls.map((call) => call[2].text)).toEqual(["الفريق مشغول ضرك، نتصلو بيك من بعد"]);
-    expect(ai.generateJson.mock.calls[0][0].systemInstruction).toContain("«الفريق مشغول ضرك، نتصلو بيك من بعد»");
+    expect(graph.sendMessage.mock.calls.map((call) => call[2].text)).toEqual(["نرجعولك"]);
+    expect(ai.generateJson.mock.calls[0][0].systemInstruction).toContain("«نرجعولك»");
+    expect(ai.generateJson.mock.calls[0][0].systemInstruction).not.toContain("الفريق مشغول");
+  });
+
+  it("says the handoff sentence once: not again until someone from the team has written", async () => {
+    // The bot's last word with the sentence is newer than anything the team wrote.
+    s.lastOutbound = { author: "BOT", sentAt: new Date("2026-11-25T11:50:00Z") } as typeof s.lastOutbound;
+    modelSays({ handoff: true, category: "NOT_IN_KB", reason: "سؤال على الضمان", reply: "" });
+    await expect(processBotReplyJob(job())).resolves.toBe("handed_off");
+    expectHandoff("NOT_IN_KB", "سؤال على الضمان");
+    expect(graph.sendMessage).not.toHaveBeenCalled();
+    const asked = db.facebookMessage.findFirst.mock.calls.map(([args]) => (args as { where: Record<string, unknown> }).where).find((where) => "OR" in where);
+    expect(asked).toEqual({
+      conversationId: "conv_1",
+      direction: "OUTBOUND",
+      sendStatus: "SENT",
+      OR: [{ author: "HUMAN" }, { author: "BOT", text: { contains: "نرجعولك" } }],
+    });
+
+    // What the bot could answer still goes out, without the sentence after it.
+    vi.clearAllMocks();
+    modelSays({ handoff: true, category: "NOT_IN_KB", reason: "التوصيل لسطيف", reply: "كاين من S حتى XL، وعلى التوصيل لسطيف" });
+    await expect(processBotReplyJob(job())).resolves.toBe("handed_off");
+    expect(graph.sendMessage.mock.calls.map((call) => call[2].text)).toEqual(["كاين من S حتى XL، وعلى التوصيل لسطيف"]);
+
+    // Someone from the team wrote since: the next handoff says it again.
+    vi.clearAllMocks();
+    s.lastOutbound = { author: "HUMAN", sentAt: new Date("2026-11-25T11:55:00Z") } as typeof s.lastOutbound;
+    modelSays({ handoff: true, category: "NOT_IN_KB", reason: "سؤال على الضمان", reply: "" });
+    await expect(processBotReplyJob(job())).resolves.toBe("handed_off");
+    expect(graph.sendMessage.mock.calls.map((call) => call[2].text)).toEqual(["نرجعولك"]);
   });
 
   it("when the guard stops an invented price: NOT_IN_KB, and the price never goes out", async () => {
@@ -395,10 +426,33 @@ describe("handing the conversation to a person", () => {
     expect(graph.sendMessage.mock.calls.map((call) => call[2].text)).toEqual(["نرجعولك"]);
   });
 
-  it("when Gemini fails after its retry: OTHER", async () => {
+  it("when Gemini does not answer: the turn comes back once, half a minute later, in silence; then OTHER", async () => {
     ai.generateJson.mockRejectedValue(new GeminiError("overloaded", "unavailable", 503));
-    await expect(processBotReplyJob(job())).resolves.toBe("handed_off");
+    await expect(processBotReplyJob(job())).resolves.toBe("waiting_ai");
+    // The chat model, then the fallback one, each tried once.
+    expect(ai.generateJson.mock.calls.map(([options]) => options.model)).toEqual(["gemini-3.8-flash", "gemini-3.5-flash-lite"]);
+    expect(queue.add.mock.calls).toEqual([
+      [
+        "fb-bot-reply",
+        { facebookPageId: "fp_1", conversationId: "conv_1", triggerMid: "m_in_2", aiRetries: 1 },
+        { jobId: `${botReplyJobId("conv_1", "m_in_2")}_ai1`, delay: AI_RETRY_DELAY_MS },
+      ],
+    ]);
+    expect(graph.sendMessage).not.toHaveBeenCalled();
+    expect(db.facebookConversation.updateMany).not.toHaveBeenCalled();
+
+    // The second failure calls a person.
+    await expect(processBotReplyJob(job({ aiRetries: 1 }))).resolves.toBe("handed_off");
     expectHandoff("OTHER", SYSTEM_REASONS.aiUnavailable);
+    expect(queue.add).toHaveBeenCalledTimes(1);
+  });
+
+  it("an answer waiting cannot mend (unusable, refused) calls a person at once", async () => {
+    ai.generateJson.mockRejectedValue(new GeminiError("not JSON", "invalid_response"));
+    await expect(processBotReplyJob(job())).resolves.toBe("handed_off");
+    expectHandoff("OTHER", SYSTEM_REASONS.invalidAnswer);
+    expect(ai.generateJson).toHaveBeenCalledTimes(1);
+    expect(queue.add).not.toHaveBeenCalled();
   });
 
   it("for an image or a video, without asking the model", async () => {
@@ -558,6 +612,21 @@ describe("the product catalog", () => {
     // Its card was shown: the guard lets its numbers through.
     expect(graph.sendMessage.mock.calls[0][2]).toMatchObject({ text: "سعرو 1200 DA، وعندو ضمان 5 سنين" });
     expect(focusSaved()).toEqual([[{ where: { id: "conv_1" }, data: { focusProductIds: ["prod_wp"] } }]]);
+  });
+
+  it("never shows the wholesale price the catalog form wrote in the description, and stops it in a reply", async () => {
+    db.product.findMany.mockResolvedValue([
+      row({ id: "prod_spc", name: "Parquet SPC", price: "12500", description: "السعر: 12500 دج للكرطون\nسعر الجملة: 9800 دج (أقل كمية: 10 كرطون)\nالضمان: 5 سنين" }),
+    ]);
+    s.pending = [inbound("m_in_2", { text: "شحال parquet spc بالجملة؟" })];
+    s.history = [...s.pending];
+    modelSays({ handoff: false, category: "NONE", reason: "", reply: "بالجملة 9800 دج" });
+    await expect(processBotReplyJob(job())).resolves.toBe("handed_off");
+    expect(instruction()).toContain("السعر: 12500 دج للكرطون");
+    expect(instruction()).toContain("الضمان: 5 سنين");
+    expect(instruction()).not.toContain("9800");
+    expect(instruction()).not.toContain("سعر الجملة");
+    expect(graph.sendMessage.mock.calls.map((call) => call[2].text).join(" ")).not.toContain("9800");
   });
 
   it("stops a number that only a card not shown holds", async () => {
@@ -918,6 +987,69 @@ describe("a photo without a code: the bot asks in its own fixed words", () => {
     expect(contents[0].parts[0].text).toContain("may show «Papier peint 3D», and the customer is asked to confirm it");
     expect(contents[0].parts[0].text).toContain("تقصد «Papier peint 3D»؟");
     expect(said()).toEqual(["سعرو 1200 DA"]);
+  });
+
+  describe("asked once for a product", () => {
+    const earlier = (mid: string, minute: number, fields: Record<string, unknown>) =>
+      inbound(mid, { sentAt: new Date(`2026-11-25T11:${minute}:00Z`), ...fields });
+    const askedPhoto = earlier("m_in_a", 40, { text: null, attachmentType: "image", imageAnalysis: { status: "DONE", recognition: UNSURE, asked: "confirm" } });
+    const question = { id: "out_q", direction: "OUTBOUND", author: "BOT", origin: "OPENREPLY", mid: "m_out_q", text: "تقصد «Papier peint 3D»؟", attachmentType: null, sendStatus: "SENT", sentAt: new Date("2026-11-25T11:41:00Z") };
+    const transcript = () => ai.generateJson.mock.calls[0][0].contents[0].parts[0].text as string;
+
+    it("a later photo of a product the customer confirmed goes to the model, without the question", async () => {
+      s.pending = [photo(UNSURE)];
+      s.history = [s.pending[0], earlier("m_in_b", 42, { text: "اييه" }), question, askedPhoto];
+      modelSays({ handoff: false, category: "NONE", reason: "", reply: "واش من لون تحب؟" });
+      await expect(processBotReplyJob(job())).resolves.toBe("replied");
+      expect(said()).toEqual(["واش من لون تحب؟"]);
+      expect(pictures.sendProductPicture).not.toHaveBeenCalled();
+      expect(marks()).toEqual([]);
+      // Both photos read as the confirmed product.
+      expect(transcript().match(/the product they already named or confirmed in this conversation/g)).toHaveLength(2);
+      expect(transcript()).not.toContain("is asked to confirm it");
+    });
+
+    it("nor a photo of a product the customer named in writing before", async () => {
+      s.pending = [photo(UNSURE)];
+      s.history = [s.pending[0], earlier("m_in_b", 42, { text: "بشحال papier peint 3D ؟" })];
+      await expect(processBotReplyJob(job())).resolves.toBe("replied");
+      expect(said()).toEqual(["السعر 4500 DA"]);
+      expect(transcript()).toContain("the product they already named or confirmed in this conversation");
+    });
+
+    it("nor a photo of a product they were asked about and answered neither yes nor no", async () => {
+      s.pending = [photo(UNSURE)];
+      s.history = [s.pending[0], earlier("m_in_b", 42, { text: "وين راكم؟" }), question, askedPhoto];
+      await expect(processBotReplyJob(job())).resolves.toBe("replied");
+      expect(said()).toEqual(["السعر 4500 DA"]);
+      expect(transcript()).toContain("They were already asked once whether they mean it: do not ask it again.");
+    });
+
+    it("a bare «لا»: the code is asked for without the model; the next photo of that product goes to a person", async () => {
+      const no = inbound("m_in_2", { text: "لا لا" });
+      s.pending = [no];
+      s.history = [no, question, askedPhoto];
+      await expect(processBotReplyJob(job())).resolves.toBe("asked_photo");
+      expect(ai.generateJson).not.toHaveBeenCalled();
+      expect(said()).toEqual(["ما عرفتش المنتوج من الصورة. ابعثلي الكود المكتوب في المنشور."]);
+
+      vi.clearAllMocks();
+      const codeAsked = { ...question, id: "out_c", mid: "m_out_c", text: "ما عرفتش المنتوج من الصورة. ابعثلي الكود المكتوب في المنشور.", sentAt: new Date("2026-11-25T11:43:00Z") };
+      s.pending = [photo(UNSURE)];
+      s.history = [s.pending[0], codeAsked, earlier("m_in_b", 42, { text: "لا لا" }), question, askedPhoto];
+      await expect(processBotReplyJob(job())).resolves.toBe("handed_off");
+      handedOff("OTHER", SYSTEM_REASONS.photoUnknown);
+      expect(ai.generateJson).not.toHaveBeenCalled();
+    });
+
+    it("a «لا» that answers a person from the team is the model's to read", async () => {
+      const team = { ...question, id: "out_t", mid: "m_out_t", author: "HUMAN", text: "نبعثلك الصور؟", sentAt: new Date("2026-11-25T11:42:00Z") };
+      const no = inbound("m_in_2", { text: "لا" });
+      s.pending = [no];
+      s.history = [no, team, question, askedPhoto];
+      await expect(processBotReplyJob(job())).resolves.toBe("replied");
+      expect(ai.generateJson).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("a question that did not go through is handled as any reply, and nothing is marked", async () => {

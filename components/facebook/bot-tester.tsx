@@ -103,7 +103,6 @@ export default function BotTester({ botEnabled, aiConfigured }: { botEnabled: bo
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [afterTeam, setAfterTeam] = useState(false);
 
   async function ask() {
     const message = draft.trim();
@@ -124,7 +123,7 @@ export default function BotTester({ botEnabled, aiConfigured }: { botEnabled: bo
       const response = await fetch("/api/bot/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message, history: history.slice(-20), order, afterTeam }),
+        body: JSON.stringify({ message, history: history.slice(-20), order }),
       });
       const payload = await response.json().catch(() => null);
       if (!response.ok || !payload?.success) {
@@ -268,10 +267,6 @@ export default function BotTester({ botEnabled, aiConfigured }: { botEnabled: bo
           {t("Start over")}
         </button>
       </div>
-      <label className="flex items-center gap-2 text-sm text-muted">
-        <input type="checkbox" checked={afterTeam} onChange={(event) => setAfterTeam(event.target.checked)} />
-        {t("As if the bot came back after nobody from the team answered (busy message)")}
-      </label>
     </div>
   );
 }

@@ -31,8 +31,6 @@ const bodySchema = z.object({
     .default([]),
   /** The order details collected so far in this test, as this route returned them. */
   order: z.unknown().optional(),
-  /** As if the bot came back after nobody from the team answered: the busy message instead of the handoff one. */
-  afterTeam: z.boolean().default(false),
 });
 
 /**
@@ -68,7 +66,7 @@ export async function POST(request: NextRequest) {
   const cards = selectCardProducts(catalog.products, { mentionedIds: mentioned }, getBotMaxFullCards());
   // Whatever the browser sends back is checked again, like a stored draft.
   const previousDraft = parseOrderDraft(parsed.data.order ?? null);
-  const handoffMessage = parsed.data.afterTeam ? settings.busyMessage : settings.handoffMessage;
+  const { handoffMessage } = settings;
   const answer = await answerCustomer({
     businessName: settings.businessName,
     pageName: context.workspace.name,

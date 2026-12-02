@@ -20,9 +20,15 @@
  *
  * A photo the bot recognised by its picture alone is never answered at once:
  * the bot first asks «تقصد…؟» in fixed words of its own, with the product's
- * catalogue picture, and the model is not called. A photo it did not
- * recognise gets a request for the code written in the post, once. A
+ * catalogue picture, and the model is not called. It asks once for a
+ * product, and never about one the customer confirmed, named or ordered; a
+ * bare «لا» gets a request for the code, also without the model. A photo it
+ * did not recognise gets a request for the code written in the post, once. A
  * payment receipt or a problem with an order goes to a person.
+ *
+ * When the AI service does not answer, the turn is put back once, half a
+ * minute later, before a person is called. The handoff sentence is said
+ * once: not again until someone from the team has written.
  */
 import type { Job } from "bullmq";
 import { Prisma, type FacebookConversation, type FacebookMessage, type FacebookPage } from "@/app/generated/prisma/client";
@@ -36,7 +42,7 @@ import { getBotSettings, listKnowledge, type BotSettingsView } from "@/lib/bot/k
 import { mergeOrder, parseOrderDraft, type OrderDraft } from "@/lib/bot/order";
 import { goalCollectsOrder, type CustomerStateValue } from "@/lib/bot/persona";
 import { isOrderReady } from "@/lib/bot/persona-store";
-import { photoQuestion, recognitionPromptLine, type Recognition } from "@/lib/catalog/recognize";
+import { photoQuestion, recognitionPromptLine, yesOrNo, type PhotoAnswer, type Recognition } from "@/lib/catalog/recognize";
 import { IMAGE, parseImageAnalysis, recognizedProductIds } from "./image-recognition";
 import { PICTURES, sendBotActions, sendProductPicture } from "./bot-actions-send";
 import { ltrCodes } from "@/lib/catalog/bidi";
@@ -63,6 +69,15 @@ export const MAX_BOT_REPLIES_PER_HOUR = 20;
 export const TRANSCRIPT_WAIT_MS = 5_000;
 export const MAX_TRANSCRIPT_WAITS = 36;
 const HOUR_MS = 60 * 60 * 1000;
+/** The AI service did not answer: the turn is tried again once, this long after, before a person is called. */
+export const AI_RETRY_DELAY_MS = 30_000;
+export const MAX_AI_RETRIES = 1;
+/** The failures waiting can mend (lib/ai/gemini.ts): no answer in time, the network, the quota. */
+const AI_RETRY_KINDS = new Set(["unavailable", "network", "rate_limited"]);
+/** How far back «تقصد…؟» is looked for, so that it is asked once for a product in a conversation. */
+const PHOTO_TRAIL_MESSAGES = 200;
+/** A photo the customer said is not the product the code saw: asked about like one it did not recognise. */
+const NOT_RECOGNISED: Recognition = { kind: "none", codes: [], description: "" };
 /** Attachments the bot cannot read: a person looks at them. */
 const STICKER = "sticker";
 const AUDIO = "audio";
@@ -77,6 +92,8 @@ export type BotReplyOutcome =
   | "nothing_to_answer"
   | "sticker_only"
   | "waiting_transcript"
+  /** The AI service did not answer: the turn comes back in half a minute. */
+  | "waiting_ai"
   | "replied"
   /** The bot asked about a photo in its own fixed words («تقصد…؟», or the code of the post). */
   | "asked_photo"
@@ -95,8 +112,44 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : "Unknown error";
 }
 
+/**
+ * Where «تقصد…؟» stands for each product of a conversation (oldest message
+ * first), read by the code so that it holds when the model is down. The
+ * first words the customer writes after the question are its answer when
+ * they are a bare yes or no; anything else leaves the product "asked".
+ * `refusals`: the messages that said no.
+ */
+export function photoAnswers(messages: FacebookMessage[]): { known: Map<string, PhotoAnswer>; refusals: Set<string> } {
+  const known = new Map<string, PhotoAnswer>();
+  const refusals = new Set<string>();
+  let waiting: string | null = null;
+  let questionSent = false;
+  for (const message of messages) {
+    if (message.direction !== "INBOUND") {
+      if (waiting && message.author === "BOT" && message.sendStatus !== "FAILED") questionSent = true;
+      // A person from the team spoke after the question: what the customer says next answers them.
+      if (message.author === "HUMAN") waiting = null;
+      continue;
+    }
+    const analysis = message.attachmentType === IMAGE ? parseImageAnalysis(message.imageAnalysis) : null;
+    if (analysis?.status === "DONE" && analysis.asked === "confirm" && analysis.recognition.kind === "unsure") {
+      waiting = analysis.recognition.productId;
+      questionSent = false;
+      if (!known.has(waiting)) known.set(waiting, "asked");
+      continue;
+    }
+    const said = message.text ?? message.transcript;
+    if (!waiting || !questionSent || !said) continue;
+    const answer = yesOrNo(said);
+    if (answer) known.set(waiting, answer);
+    if (answer === "no") refusals.add(message.id);
+    waiting = null;
+  }
+  return { known, refusals };
+}
+
 /** The conversation as the model reads it. Failed sends never reached the person. */
-export function toPromptMessages(messages: FacebookMessage[]): PromptMessage[] {
+export function toPromptMessages(messages: FacebookMessage[], known?: Map<string, PhotoAnswer>): PromptMessage[] {
   const result: PromptMessage[] = [];
   for (const message of messages) {
     if (message.direction === "INBOUND") {
@@ -112,7 +165,12 @@ export function toPromptMessages(messages: FacebookMessage[]): PromptMessage[] {
       if (message.attachmentType === IMAGE) {
         // What the code read from the photo, in the line the model must act on.
         const analysis = parseImageAnalysis(message.imageAnalysis);
-        const seen = analysis?.status === "DONE" ? ` ${recognitionPromptLine(analysis.recognition)}` : "";
+        let seen = "";
+        if (analysis?.status === "DONE") {
+          const answer = analysis.recognition.kind === "unsure" ? known?.get(analysis.recognition.productId) : undefined;
+          // The photo the question was asked about keeps its line until the customer answers.
+          seen = ` ${recognitionPromptLine(analysis.recognition, answer === "asked" && analysis.asked === "confirm" ? undefined : answer)}`;
+        }
         result.push({ from: "customer", text: `[sent a photo]${seen}` });
         if (message.text) result.push({ from: "customer", text: message.text });
         continue;
@@ -309,9 +367,22 @@ async function markTokenInvalid(page: FacebookPage, error: FacebookApiError) {
   });
 }
 
-/** Back on its own after the team went quiet, the bot says the team is busy instead. */
-export function handoffMessageFor(conversation: Pick<FacebookConversation, "modeReason">, settings: BotSettingsView): string {
-  return conversation.modeReason === "AUTO_RESUME" ? settings.busyMessage : settings.handoffMessage;
+/**
+ * The shop's handoff sentence is said once: true while the bot's last word
+ * with it is newer than anything a person from the team wrote.
+ */
+async function handoffSaid(conversationId: string, message: string): Promise<boolean> {
+  const last = await prisma.facebookMessage.findFirst({
+    where: {
+      conversationId,
+      direction: "OUTBOUND",
+      sendStatus: "SENT",
+      OR: [{ author: "HUMAN" }, { author: "BOT", text: { contains: message } }],
+    },
+    orderBy: [{ sentAt: "desc" }, { createdAt: "desc" }],
+    select: { author: true },
+  });
+  return last?.author === "BOT";
 }
 
 /** Hand the conversation to a person, then tell the customer once. */
@@ -340,7 +411,12 @@ async function handOff(
   if (!tellCustomer || fresh?.status !== "ACTIVE" || !isBotWindowOpen(conversation.lastInboundAt)) {
     return "handed_off";
   }
-  const sent = await sendClaimed(conversation, triggerMid, handoffText(decision.partial, handoffMessageFor(conversation, settings)), codes);
+  // Already told and nobody from the team wrote since: only what the bot could answer goes out, if anything.
+  const text = (await handoffSaid(conversation.id, settings.handoffMessage))
+    ? (decision.partial?.trim() ?? "")
+    : handoffText(decision.partial, settings.handoffMessage);
+  if (!text) return "handed_off";
+  const sent = await sendClaimed(conversation, triggerMid, text, codes);
   if (sent.status === "error") {
     // The conversation is with a person and they are alerted: no retry.
     await settle(sent.rowId, sent.error);
@@ -359,7 +435,6 @@ export async function handOffLater(
   conversationId: string,
   handoff: { category: "NOT_IN_KB"; reason: string }
 ): Promise<boolean> {
-  // As it was with the bot: which message the customer gets depends on it.
   const conversation = await prisma.facebookConversation.findUnique({ where: { id: conversationId }, include: { page: true } });
   if (!conversation) return false;
   const done = await handOffConversation(conversationId, handoff);
@@ -369,8 +444,10 @@ export async function handOffLater(
   });
   const { page } = conversation;
   if (page.status !== "ACTIVE" || !page.accessToken || !isBotWindowOpen(conversation.lastInboundAt)) return true;
+  const { handoffMessage } = await getBotSettings(conversation.workspaceId);
+  if (await handoffSaid(conversationId, handoffMessage)) return true;
   // The conversation is with a person and they are alerted: a failed send is not tried again.
-  await sendBotNotice(conversation, handoffMessageFor(conversation, await getBotSettings(conversation.workspaceId)));
+  await sendBotNotice(conversation, handoffMessage);
   return true;
 }
 
@@ -484,7 +561,7 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
   });
   if (lastHour >= MAX_BOT_REPLIES_PER_HOUR) return handoffBy("OTHER", SYSTEM_REASONS.tooManyReplies);
 
-  const [knowledge, history, campaign, catalog] = await Promise.all([
+  const [knowledge, recent, campaign, catalog] = await Promise.all([
     listKnowledge(conversation.workspaceId),
     prisma.facebookMessage.findMany({
       where: { conversationId },
@@ -499,11 +576,35 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
     loadCatalogForBot(conversation.workspaceId),
   ]);
 
+  // Oldest first, as the conversation reads.
+  const history = [...recent].reverse();
+  const previousDraft = parseOrderDraft(conversation.orderDraft);
+  // Where «تقصد…؟» stands for each product: the customer's bare yes or no, read
+  // by the code. A product they named in writing, the team named, or the order
+  // holds counts as confirmed. With a photo to ask about, the look goes further
+  // back than the messages the model reads.
+  const trail = photos.some(({ recognition }) => recognition.kind === "unsure")
+    ? [
+        ...(await prisma.facebookMessage.findMany({
+          where: { conversationId },
+          orderBy: [{ sentAt: "desc" }, { createdAt: "desc" }],
+          take: PHOTO_TRAIL_MESSAGES,
+        })),
+      ].reverse()
+    : history;
+  const { known, refusals } = photoAnswers(trail);
+  const written = trail
+    .filter((message) => message.direction === "INBOUND" || message.author === "HUMAN")
+    .map((message) => message.text ?? message.transcript ?? "");
+  for (const id of [previousDraft?.productId, ...mentionedProductIds(catalog.products, written)]) {
+    if (id && known.get(id) !== "no") known.set(id, "yes");
+  }
+
   // The products this conversation is about: the campaign's, the ones named
   // so far, the ones named now, by the customer or by the Page (an
   // alternative the bot suggested gets its card on the next answer). Their
   // full cards go to the model.
-  const messages = toPromptMessages(history.reverse());
+  const messages = toPromptMessages(history, known);
   // The products of the customer's photos first: the most recent signals.
   const fromPhotos = history.flatMap((message) => recognizedProductIds(parseImageAnalysis(message.imageAnalysis)));
   const mentioned = [
@@ -574,26 +675,42 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
     return "failed";
   };
 
+  // A bare «لا» to «تقصد…؟»: the bot asks for the code in its own words, without the model.
+  if (pending.length === 1 && refusals.has(pending[0].id)) {
+    const question = photoQuestion(NOT_RECOGNISED, writesFrench(history));
+    if (question) return deliver(question.text, false, async () => "asked_photo");
+  }
+
   // A photo known by its picture alone, or not known: the bot asks in fixed
   // words, without the model, so no price goes out before the customer
-  // answers. Not when the customer named a product in writing with the photo.
-  const asking = photoToAsk(photos);
+  // answers. Not when the customer named a product in writing with the photo,
+  // and not about a product already confirmed or asked about once: the model
+  // answers that photo.
+  const asking = photoToAsk(
+    photos.filter(({ recognition }) => !(recognition.kind === "unsure" && ["yes", "asked"].includes(known.get(recognition.productId) ?? "")))
+  );
   if (asking && mentionedProductIds(catalog.products, pending.map((message) => message.text ?? message.transcript ?? "")).length === 0) {
-    const question = photoQuestion(asking.recognition, writesFrench(history));
+    // The customer said an earlier photo was not this product: the code is asked for instead.
+    const refused = asking.recognition.kind === "unsure" && known.get(asking.recognition.productId) === "no";
+    const question = photoQuestion(refused ? NOT_RECOGNISED : asking.recognition, writesFrench(history));
     if (question) {
       // The code was asked for once and another photo is unknown: a person takes over.
       // ponytail: "once" is within the messages the bot reads back (BOT_HISTORY_MESSAGES), not for ever.
-      const askedBefore = history.some((message) => {
-        const analysis = parseImageAnalysis(message.imageAnalysis);
-        return analysis?.status === "DONE" && analysis.asked === "code";
-      });
+      const askedBefore =
+        refusals.size > 0 ||
+        history.some((message) => {
+          const analysis = parseImageAnalysis(message.imageAnalysis);
+          return analysis?.status === "DONE" && analysis.asked === "code";
+        });
       if (question.ask === "code" && askedBefore) return handoffBy("OTHER", SYSTEM_REASONS.photoUnknown);
       return deliver(question.text, false, async () => {
         await prisma.facebookMessage.update({
           where: { id: asking.message.id },
           data: { imageAnalysis: { ...(asking.message.imageAnalysis as Prisma.JsonObject), asked: question.ask } },
         });
-        if (asking.recognition.kind === "unsure") await sendProductPicture(conversation, asking.recognition.productId);
+        if (asking.recognition.kind === "unsure" && question.ask === "confirm") {
+          await sendProductPicture(conversation, asking.recognition.productId);
+        }
         return "asked_photo";
       });
     }
@@ -601,7 +718,6 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
   // Asking the brand owner on Telegram, when the brand turned it on and has someone to ask.
   const ask = await askOwnerSetup(conversation.workspaceId, settings);
   const open = ask ? await openQuestions(conversation.workspaceId, conversationId, cards) : [];
-  const previousDraft = parseOrderDraft(conversation.orderDraft);
   const voice = await loadVoiceForBot(
     conversation.workspaceId,
     messages.filter((message) => message.from === "customer").map((message) => message.text)
@@ -620,14 +736,32 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
     catalogReference: catalogReferenceTexts(catalog.products, cards, catalog.attributes),
     persona: settings.persona,
     order: { fields: settings.orderFields, draft: previousDraft },
-    handoffMessage: handoffMessageFor(conversation, settings),
+    handoffMessage: settings.handoffMessage,
     voice,
     ...(ask ? { askShop: { waitMessage: ask.waitMessage, open } } : {}),
   });
   if (answer.error) console.warn(`[Facebook bot] ${conversationId}: ${answer.error}`);
+  else console.log(`[Facebook bot] ${conversationId}: ${answer.model} answered, ${(answer.ms / 1000).toFixed(1)}s in all`);
   // The customer wrote again while the model was thinking: that message's own
   // job answers both, so this answer is dropped before anything is stored or sent.
   if ((await latestInboundMid(conversationId)) !== triggerMid) return "superseded";
+
+  // The AI service did not answer, the fallback model included: the turn is put
+  // back once before a person is called, and the customer hears nothing meanwhile.
+  const aiRetries = job.data.aiRetries ?? 0;
+  if (
+    answer.decision.kind === "handoff" &&
+    answer.decision.source === "system" &&
+    AI_RETRY_KINDS.has(answer.decision.detail ?? "") &&
+    aiRetries < MAX_AI_RETRIES
+  ) {
+    await getFacebookQueue().add(
+      FB_BOT_REPLY_JOB,
+      { ...job.data, aiRetries: aiRetries + 1 },
+      { jobId: `${botReplyJobId(conversationId, triggerMid)}_ai${aiRetries + 1}`, delay: AI_RETRY_DELAY_MS }
+    );
+    return "waiting_ai";
+  }
 
   // The order details the customer gave, merged and checked by the code:
   // the model only reports them.

@@ -17,6 +17,7 @@ import {
   recognitionFromImageMatch,
   recognitionFromKind,
   recognitionPromptLine,
+  yesOrNo,
   type Recognition,
 } from "../../lib/catalog/recognize";
 
@@ -370,5 +371,27 @@ describe("recognitionPromptLine", () => {
     const line = recognitionPromptLine({ kind: "unsure", via: "image", productId: "p", productName: "n".repeat(500), codes: [] });
     expect(line.length).toBeLessThan(500);
     expect(line).toContain("…»");
+  });
+});
+
+describe("yesOrNo", () => {
+  it("reads a bare yes or no as customers write it, and nothing longer", () => {
+    for (const yes of ["ايه", "إيه", "اييييه", "آه", "نعم", "Oui", "ouiii !", "wah", "هذا هو", "C'est ça"]) expect(yesOrNo(yes), yes).toBe("yes");
+    for (const no of ["لا", "لا لا", "لالا", "Non", "nooon", "la", "ماشي هو", "c'est pas ça"]) expect(yesOrNo(no), no).toBe("no");
+    for (const other of ["ايه بشحال؟", "لا نحوس على بديل الخشب", "شحال", "ok", "", "👍"]) expect(yesOrNo(other), other).toBeNull();
+  });
+});
+
+describe("recognitionPromptLine, once the customer answered «تقصد…؟»", () => {
+  const unsure: Recognition = { kind: "unsure", via: "image", productId: "p1", productName: "بديل الرخام", codes: [] };
+
+  it("says what is already known of the product instead of asking again", () => {
+    expect(recognitionPromptLine(unsure)).toContain("is asked to confirm it");
+    expect(recognitionPromptLine(unsure, "yes")).toContain("shows «بديل الرخام», the product they already named or confirmed");
+    expect(recognitionPromptLine(unsure, "asked")).toContain("already asked once whether they mean it: do not ask it again");
+    expect(recognitionPromptLine(unsure, "no")).toContain("said their photo is not «بديل الرخام»: suggest no other product");
+    // Only a product known by its picture alone has an answer to read.
+    const none: Recognition = { kind: "none", codes: [], description: "" };
+    expect(recognitionPromptLine(none, "yes")).toBe(recognitionPromptLine(none));
   });
 });
