@@ -304,15 +304,23 @@ describe("the default playbook", () => {
     for (const state of ["NEUTRAL", "PRICE_ONLY", "HESITANT", "READY_TO_BUY", "ANGRY", "WHOLESALE"]) expect(starts).toContain(state);
   });
 
-  it("gives the price first, then one light question, and collects an order in few messages", () => {
+  it("gives the price first, then one light question, and sells step by step before the order", () => {
     const line = (state: string) => lines.find((text) => text.startsWith(`${state}:`)) ?? "";
     expect(line("PRICE_ONLY")).toMatch(/give the price first, exactly as .*never hide it, delay it/);
     expect(line("PRICE_ONLY")).toContain("one light question about their need or project");
     expect(line("NEUTRAL")).toContain("at most one useful question");
     expect(line("READY_TO_BUY")).toContain("follow YOUR GOAL");
-    expect(line("READY_TO_BUY")).toContain("«شحال من حبة، وأنهي لون؟»");
-    expect(line("READY_TO_BUY")).toContain("such as the colour they asked about");
-    expect(line("READY_TO_BUY")).toContain("confirm the summary once");
+    // Decided customers skip the steps (2026-12-03).
+    expect(line("READY_TO_BUY")).toContain("goes straight to the order");
+    const step = (name: string) => lines.find((text) => text.startsWith(`- ${name}`)) ?? "";
+    expect(step("Colour chosen")).toContain("👍");
+    expect(step("Colour chosen")).toContain("never «مبروك»");
+    expect(step("Quantity")).toContain("«شحال الحيط تاعك؟ نحسبلك شحال يلزمك وشحال تسقاملك»");
+    expect(step("Quantity")).toContain("the system computes it");
+    expect(step("Quantity")).toContain("asks whether it suits them");
+    expect(step("Order")).toContain("one per message, never two at once");
+    expect(step("Order")).toContain("confirm the summary once");
+    expect(DEFAULT_PLAYBOOK).toContain("suggest one or two from that product's card only");
     expect(DEFAULT_PLAYBOOK).toContain("hand off with COMPLAINT");
   });
 
@@ -338,7 +346,7 @@ describe("the default playbook", () => {
   it("gives short examples in Algerian Darija and in French, with the calibrated question words", () => {
     expect(darija.length).toBeGreaterThanOrEqual(15);
     expect(french.length).toBeGreaterThanOrEqual(10);
-    for (const example of ["يبانلي راك مقلق على التوصيل", "شحال من حبة، وأنهي لون؟", "كيفاش", "واش", "comment", "qu'est-ce que"]) {
+    for (const example of ["يبانلي راك مقلق على التوصيل", "شحال الحيط تاعك؟ نحسبلك شحال يلزمك وشحال تسقاملك", "كيفاش", "واش", "comment", "qu'est-ce que"]) {
       expect(examples).toContain(example);
     }
     for (const example of examples) expect(example.length).toBeLessThanOrEqual(60);

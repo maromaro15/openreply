@@ -196,6 +196,15 @@ describe("the full card", () => {
     expect(formatProductCard(blank, attributes)).toBe("#### Sac\nPrice: not in the catalog\nAvailability: OUT OF STOCK");
   });
 
+  it("says when the system computes the quantity for a wall, so the bot offers it (2026-12-03)", () => {
+    const line = "Quantity: the system computes how many the customer needs, and the total, from the sizes or the area of their wall.";
+    const calc = { price: "1600", priceUnit: "roll", lengthValue: "10", lengthUnit: "m", widthValue: "45", widthUnit: "cm", sellBy: null, qtyPerUnit: null };
+    expect(formatProductCard(product({ id: "r", name: "Rouleau", calc }), [])).toContain(`Availability: in stock\n${line}`);
+    // Without the card's price unit from the list, the owner is asked instead: no offer.
+    expect(formatProductCard(product({ id: "c", name: "Corniere", calc: { ...calc, priceUnit: "متر" } }), [])).not.toContain(line);
+    expect(formatProductCard(product({ id: "s", name: "Sac" }), [])).not.toContain(line);
+  });
+
   it("keeps the shop's answer to a worry even when the question was left empty", () => {
     const bag = product({ id: "b", name: "Sac", objections: [{ question: " ", answer: "Livraison en 48h" }] });
     expect(formatProductCard(bag, [])).toContain("Known questions and worries:\n- A: Livraison en 48h");

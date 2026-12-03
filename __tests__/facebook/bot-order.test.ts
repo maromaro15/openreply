@@ -880,7 +880,7 @@ describe("formatOrderSection", () => {
         "- Quantity: «2»",
         "- Name: missing",
         "- Phone number: «0550» is not a valid phone number: ask again",
-        "Ask for what is missing, two or three details in one question when it is natural.",
+        "Ask for what is missing one detail per message, never two in one question: the colour and the quantity first, then the others as this list orders them.",
       ].join("\n")
     );
   });
@@ -892,7 +892,7 @@ describe("formatOrderSection", () => {
         "- Product: not chosen yet",
         "- Name: missing",
         "- Phone number: missing",
-        "Ask for what is missing, two or three details in one question when it is natural.",
+        "Ask for what is missing one detail per message, never two in one question: the colour and the quantity first, then the others as this list orders them.",
       ].join("\n")
     );
   });

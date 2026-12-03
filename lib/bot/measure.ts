@@ -40,7 +40,8 @@ export const MEASURE_SCHEMA = {
 
 export const MEASURE_SECTION = `## QUANTITIES AND TOTALS
 The system computes how many units a customer needs and the total; you never do.
-- When the customer gives the sizes of their wall, floor or room, a length, an area or a number of units of ONE catalog product and wants to know how many they need or what it costs, fill measure: the product's exact catalog name, and each number exactly as the customer wrote it (digits, comma or point, and the unit if they wrote one). Never convert or compute. Set handoff to false and category to NONE, and leave reply empty, unless the customer also asked something else you can answer: then answer only that in reply. The system writes the quantity and the total before it.
+- When the customer gives the sizes of their wall, floor or room, a length, an area or a number of units of ONE catalog product and wants to know how many they need or what it costs, fill measure: the product's exact catalog name, and each number exactly as the customer wrote it (digits, comma or point, and the unit if they wrote one). Never convert or compute. Set handoff to false and category to NONE, and leave reply empty, unless the customer also asked something else you can answer: then answer only that in reply. The system writes the quantity and the total before it, and asks whether it suits them when your reply is empty.
+- When the customer already said they want to order, write in reply, without any number, only the next order detail to ask: the system then does not ask whether it suits them.
 - Sizes without the product: ask which product. A total without sizes: ask for the length and the width.
 - Never write a quantity, an area or a total yourself.
 - Large quantities for resale stay WHOLESALE_ORDER.`;
@@ -160,6 +161,9 @@ export function chooseText(products: MeasureProduct[], { french, post }: { frenc
   const models = count <= 10 ? "موديلات" : "موديل";
   return `عندنا ${count === 2 ? "زوج" : count} ${models} ${post ? "في هذا المنشور" : "بهذا الاسم"}: ${items.join("، و")}. أنهي تحب؟`;
 }
+
+/** After the quantity and the total: whether it suits the buyer, before any order detail. */
+export const suitsQuestion = (french: boolean) => (french ? "Ça vous convient ?" : "يناسبك؟");
 
 /** The bot's own which-model question about a post, as chooseText writes it: counted before a person is called. */
 export const isPostChoice = (text: string) => /(في هذا المنشور|dans cette publication) ?:/.test(text);

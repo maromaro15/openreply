@@ -71,9 +71,26 @@ describe("the calculator in the bot's answer", () => {
     const result = await answerCustomer(input("الأرض 8.3 على 6.3 شحال يلزمني؟"), { generate, calculator: CALCULATOR });
     expect(result.decision).toEqual({
       kind: "reply",
-      text: "على حساب 8.3 × 6.3 متر، يلزمك 5 رولوات: 10 شرائط تاع 6.3 متر، وكل رولو يعطي زوج شرائط. المجموع 97500 دج.",
+      // Then whether it suits them, before any order detail (2026-12-03).
+      text: "على حساب 8.3 × 6.3 متر، يلزمك 5 رولوات: 10 شرائط تاع 6.3 متر، وكل رولو يعطي زوج شرائط. المجموع 97500 دج. يناسبك؟",
     });
     expect(result.attempts).toBe(1);
+  });
+
+  it("asks whether it suits them only when the model said nothing else", async () => {
+    const french = await answerCustomer(input("8.3 sur 6.3 ?"), {
+      generate: generated(answer({ measure: measure({ product: "ND-09", length: "8.3", width: "6.3" }) })),
+      calculator: { ...CALCULATOR, french: true },
+    });
+    expect(french.decision).toMatchObject({ text: expect.stringMatching(/Total : 97500 DA\. Ça vous convient \?$/) });
+    // The model asks the next order detail of a decided customer: no second question.
+    const next = "من أنهي ولاية راك؟";
+    const decided = await answerCustomer(input("نحب نطلب، الأرض 8.3 على 6.3"), {
+      generate: generated(answer({ reply: next, measure: measure({ product: "ND-09", length: "8.3", width: "6.3" }) })),
+      calculator: CALCULATOR,
+    });
+    expect(decided.decision).toMatchObject({ text: expect.stringMatching(/المجموع 97500 دج\.\nمن أنهي ولاية راك؟$/) });
+    expect(JSON.stringify(decided.decision)).not.toContain("يناسبك");
   });
 
   it("asks which reading of a number without a unit", async () => {

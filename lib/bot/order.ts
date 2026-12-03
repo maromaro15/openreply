@@ -91,7 +91,7 @@ export const ORDER_RESPONSE_SCHEMA: Record<string, unknown> = {
   properties: {
     product: given("The product they want to order, by its name or code"),
     colour: given("The colour or type they chose, by its code or name"),
-    quantity: given("How many they want"),
+    quantity: given("How many they want (a quantity the system computed for them counts once they agreed to it)"),
     wilaya: given("The wilaya to deliver to"),
     name: given("The full name for the order"),
     phone: given("The phone number for the order"),
@@ -853,7 +853,8 @@ export function isOrderComplete(draft: OrderDraft | null, required: OrderFieldVa
 // No digit and no amount word below: the guard may read this section.
 const NOTHING_MISSING =
   "Everything is there: thank the customer and say a person from the shop will confirm the order.";
-const ASK_MISSING = "Ask for what is missing, two or three details in one question when it is natural.";
+const ASK_MISSING =
+  "Ask for what is missing one detail per message, never two in one question: the colour and the quantity first, then the others as this list orders them.";
 
 function problemText(problem: string): string {
   return cut(oneLine(problem), PROBLEM_LIMIT);

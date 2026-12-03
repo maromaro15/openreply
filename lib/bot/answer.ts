@@ -9,7 +9,7 @@ import { getGeminiChatModel, getGeminiFallbackModel, getGoogleApiKey } from "@/l
 import { GeminiError, generateJson, type GenerateOptions } from "@/lib/ai/gemini";
 import { decide, readCustomer, SYSTEM_REASONS, type BotDecision } from "./classify";
 import { checkReply, type GuardSources } from "./guard";
-import { chooseText, measureAnswer, namesProduct, readMeasure, type Measured, type MeasureProduct } from "./measure";
+import { chooseText, measureAnswer, namesProduct, readMeasure, suitsQuestion, type Measured, type MeasureProduct } from "./measure";
 import { knowledgeTexts } from "./knowledge";
 import type { CustomerStateValue } from "./persona";
 import { botResponseSchema, buildBotRequest, guardSources, type PromptInput } from "./prompt";
@@ -109,7 +109,11 @@ function measuredAnswer(data: unknown, calculator: Calculator, input: PromptInpu
   const kept = keptWords(output, sources);
   // The code's sentence first: the model's words after it often end with a question.
   const reply = (text: string): BotDecision => ({ kind: "reply", text: [text, kept].filter(Boolean).join("\n") });
-  if (measured.kind === "reply") return { decision: reply(measured.text), measured, modelOutput: data };
+  if (measured.kind === "reply") {
+    // A total with nothing else to say: whether it suits them, before the order details.
+    const text = measured.quote.kind === "computed" && !kept ? `${measured.text} ${suitsQuestion(calculator.french)}` : measured.text;
+    return { decision: reply(text), measured, modelOutput: data };
+  }
   if (measured.kind === "choose") {
     const products = measured.productIds.flatMap((id) => calculator.products.filter((product) => product.id === id));
     return { decision: reply(chooseText(products, { french: calculator.french, post: false })), measured, modelOutput: data };

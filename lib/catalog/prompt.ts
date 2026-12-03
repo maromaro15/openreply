@@ -10,7 +10,7 @@
  *
  * Pure functions: no database, no network, no environment.
  */
-import type { CalcCard } from "./calc";
+import { quote, type CalcCard } from "./calc";
 import { MAX_CODE_LENGTH, normalizeCode } from "./codes";
 
 export interface CatalogAttribute {
@@ -208,6 +208,11 @@ function listSection(title: string, items: (string | null)[]): string | null {
   return kept.length ? [`${title}:`, ...kept].join("\n") : null;
 }
 
+const COMPUTES_QUANTITY = "Quantity: the system computes how many the customer needs, and the total, from the sizes or the area of their wall.";
+/** The calculator prices this card for a wall (sizes it would compute on, shown to nobody). */
+const computesQuantity = (calc?: CalcCard) =>
+  Boolean(calc) && quote(calc as CalcCard, { length: "3", width: "2.5" }, ["3 على 2.5"]).kind === "computed";
+
 /**
  * The full card as labelled plain text: name, code, price, availability,
  * description, the brand's attributes with their labels and units (BOOLEAN
@@ -225,6 +230,7 @@ export function formatProductCard(product: CatalogProduct, attributes: CatalogAt
     code ? `Code: ${code}` : null,
     `Price: ${oneLine(product.price) || NO_PRICE}`,
     `Availability: ${product.available ? "in stock" : "OUT OF STOCK"}`,
+    computesQuantity(product.calc) ? COMPUTES_QUANTITY : null,
     block("Description: ", product.description),
     listSection("Characteristics", characteristics(product, attributes)),
     block("How to use: ", product.howToUse),
