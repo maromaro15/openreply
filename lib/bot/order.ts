@@ -854,7 +854,7 @@ export function isOrderComplete(draft: OrderDraft | null, required: OrderFieldVa
 const NOTHING_MISSING =
   "Everything is there: thank the customer and say a person from the shop will confirm the order.";
 const ASK_MISSING =
-  "Ask for what is missing one detail per message, never two in one question: the colour and the quantity first, then the others as this list orders them.";
+  "Ask for what is missing one detail per message, never two in one question: the colour and the quantity first, then the others as this list orders them. Never ask for a detail this list does not have. When the customer's latest message gives the last one missing, ask nothing more: thank them and say a person from the shop will confirm the order.";
 
 function problemText(problem: string): string {
   return cut(oneLine(problem), PROBLEM_LIMIT);
@@ -882,10 +882,13 @@ export function formatOrderSection(required: OrderFieldValue[], draft: OrderDraf
   if (fields.length === 0) return "";
   const read = parseOrderDraft(draft);
   const product = read?.productName ? quoted(read.productName, PRODUCT_NAME_LIMIT) : "not chosen yet";
+  const unused = ORDER_FIELDS.filter((field) => !fields.includes(field)).map((field) => ORDER_FIELD_LABELS[field]);
   return [
     "## ORDER DETAILS",
     `- ${PRODUCT_LABEL}: ${product}`,
     ...fields.map((field) => `- ${ORDER_FIELD_LABELS[field]}: ${fieldLine(field, read)}`),
+    // The answer's schema names every detail: the ones this shop does not take are said, so none is asked.
+    ...(unused.length ? [`Not needed, never ask for: ${unused.join(", ")}.`] : []),
     missingOrderFields(read, fields).length === 0 ? NOTHING_MISSING : ASK_MISSING,
   ].join("\n");
 }
