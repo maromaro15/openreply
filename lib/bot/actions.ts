@@ -171,7 +171,8 @@ function indexCatalog(products: ActionProduct[]): Catalog {
   return { byName, byCode };
 }
 
-type Found<T> = { item: T } | { reason: string };
+/** Not found; `candidates` when several products share the name. */
+type Found<T> = { item: T } | { reason: string; candidates?: T[] };
 
 /**
  * By its exact name (folded), then by its code in any spelling. A name
@@ -187,8 +188,27 @@ function findProduct(catalog: Catalog, raw: unknown, preferred: string[] = []): 
   if (coded) return { item: coded };
   const shown = named.filter((product) => preferred.includes(product.id));
   if (shown.length === 1) return { item: shown[0] };
-  // Two products with one name and no code to tell them apart: guessing could show the wrong one.
-  return { reason: named.length > 1 ? "ambiguous_product" : "unknown_product" };
+  // Two products with one name and no code to tell them apart: the caller decides.
+  return named.length > 1 ? { reason: "ambiguous_product", candidates: shown.length ? shown : named } : { reason: "unknown_product" };
+}
+
+/** How many of the asked colours (all its colours when none is asked) have a picture. */
+function picturedColours(product: ActionProduct, asked: unknown[]): number {
+  if (asked.length === 0) return stringList(product.variants).filter((variant) => imageOf((variant as Variant)?.imagePath)).length;
+  return asked.filter((colour) => {
+    const found = findVariant(product, colour);
+    return "item" in found && imageOf(found.item.imagePath) !== null;
+  }).length;
+}
+
+/**
+ * Colours asked of a name several cards share (copies of one product, the
+ * same colour codes): the card with the most of them in pictures, then the
+ * one this conversation names first. A comparison still refuses the name.
+ */
+function mostPictured(candidates: ActionProduct[], asked: unknown[], preferred: string[]): ActionProduct {
+  const rank = (product: ActionProduct) => (preferred.includes(product.id) ? preferred.indexOf(product.id) : preferred.length);
+  return [...candidates].sort((a, b) => picturedColours(b, asked) - picturedColours(a, asked) || rank(a) - rank(b))[0];
 }
 
 /** Among the product's colours: by code in any spelling, then by exact name, then "code name". */
@@ -330,13 +350,13 @@ export function planActions(
     }
 
     if (action.type === "send_colours") {
+      const asked = stringList(action.colours);
       const found = findProduct(catalog, action.product, preferred);
-      if ("reason" in found) {
+      if ("reason" in found && !found.candidates) {
         dropped.push({ reason: found.reason, detail: detail(action.product) });
         continue;
       }
-      const product = found.item;
-      const asked = stringList(action.colours);
+      const product = "item" in found ? found.item : mostPictured(found.candidates ?? [], asked, preferred);
       const variants: Variant[] = [];
       if (asked.length === 0) {
         for (const variant of stringList(product.variants) as Variant[]) {
@@ -423,12 +443,20 @@ export function planActions(
 
 // ─── A reply that speaks of pictures none of which goes out ─────────────────
 
-/** The reply says pictures are here or on their way: «هاهي الصور», «voici les photos». */
-export function promisesPictures(text: string): boolean {
-  return (
-    /صور|صورة|تصاور|تصويرة|photo|image/i.test(text) &&
-    /ها ?هي|ها ?هم|هاذي|هادي|هادو|هاذو|هذو هما|هذه هي|بعثتلك|نبعثلك|راني باعث|voici|voilà|je vous envoie|ci-dessous/i.test(text)
-  );
+/** «ها هي», «هادو هما», «بعثتلك», «voici»…: words that show something, or say it is sent. */
+const PRESENTS =
+  /(?<!\p{L})[وف]?(ها ?هي|ها ?هو|ها ?هم|هادو|هاذو|هذو|هادي هي|هاذي هي|هذه هي|هذي هي|بعثتلك|بعثت لك|بعتتلك|راني باعث|راني نبعث|نبعثلك|نبعث لك|نبعتلك|أرسلت لك|ارسلت لك)|voici|voilà|voila|ci-dessous|je vous (envoie|ai envoyé)/iu;
+/** What would be shown: pictures, or the colours. */
+const PICTURED = /صور|صورة|تصاور|تصويرة|ألوان|الوان|كولورات|photo|image|couleurs/i;
+
+/**
+ * The reply shows pictures or says they are sent: a sentence with «ها هي»,
+ * «هادو هما», «voici»… and pictures or colours in it («ها هي كامل الألوان»),
+ * or any such sentence when the model asked for pictures (`asked`). The rule
+ * for every reply when none goes out (the owner, 2026-12-03), not one sentence.
+ */
+export function promisesPictures(text: string, asked = false): boolean {
+  return text.split(/[.!?؟\n]+/).some((sentence) => PRESENTS.test(sentence) && (asked || PICTURED.test(sentence)));
 }
 
 /**
@@ -441,7 +469,7 @@ export function replyWithoutPictures(
   reply: string,
   { actions, products, preferred = [], french }: { actions: unknown; products: ActionProduct[]; preferred?: string[]; french: boolean }
 ): string {
-  if (!promisesPictures(reply)) return reply;
+  if (!promisesPictures(reply, stringList(actions).length > 0)) return reply;
   const asked = stringList(actions).map(asAction).find((action) => action?.type === "send_colours");
   const found = asked ? findProduct(indexCatalog(products), asked.product, preferred) : null;
   const product = found && "item" in found ? found.item : products.find((candidate) => candidate.id === preferred[0]);
@@ -465,11 +493,12 @@ export function replyWithoutPictures(
 
 const ACTIONS_GUIDE = [
   "Next to your reply you may ask the system to send pictures, in the actions list. Leave it empty when no picture is needed, and always when handoff is true.",
-  '- send_colours: when the customer asks to see the colours of a product, or one colour. Put the product\'s name or code in "product", and the colour codes in "colours", or leave "colours" empty to send all its colours.',
+  '- send_colours: when the customer asks about the colours of a product, asks to see them or one colour, or asks for its pictures. Put the product\'s name or code in "product", and the colour codes in "colours", or leave "colours" empty to send all its colours.',
+  "When you send colours, name them in a few words and do not ask which one the customer wants to see or likes: the system sends each colour's picture with its code and name, then asks which one they like.",
   '- compare: when the customer hesitates between a few products. Put their names or codes in "products": at least two, at most ten.',
   "Use only products and colour codes written in the PRODUCT CATALOG, copied as they are written there. Anything else is not sent.",
   "At most one compare per answer, and at most twenty pictures in all. Do not send again pictures the conversation already sent, unless the customer asks.",
-  "Your reply must still answer on its own, as if no picture were sent: the pictures may fail to send. Do not write that they are on their way.",
+  "Your reply must still answer on its own, as if no picture were sent: the pictures may fail to send. Do not write that they are on their way or here («ها هي», «هادو هما», «voici»).",
 ].join("\n");
 
 /** The "## ACTIONS" section of the system instruction. It holds no digit, for the guard. */

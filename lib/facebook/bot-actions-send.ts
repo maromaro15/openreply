@@ -26,6 +26,12 @@ export const LIKE_BUTTON = "نحب هذا";
 export const DETAILS_BUTTON = "التفاصيل";
 /** How a sent set of cards is stored: the inbox and the model's history read it. */
 export const PICTURES = "template";
+/** After the colours' pictures: which one (the owner, 2026-12-03). */
+export function colourQuestion(french: boolean): string {
+  return french
+    ? `Quelle couleur vous plaît ? Appuyez sur «${LIKE_BUTTON}» sous sa photo, ou dites-moi son code.`
+    : `واش من لون عجبك؟ اضغط «${LIKE_BUTTON}» تحت الصورة تاعو، ولا قولي الكود.`;
+}
 /** The first attributes a comparison card shows. */
 const HIGHLIGHTS = 2;
 
@@ -183,7 +189,9 @@ export async function sendBotActions(
   conversation: Conversation,
   rawActions: unknown,
   /** The products this conversation is about: a name several products share is one of these. */
-  preferred: string[] = []
+  preferred: string[] = [],
+  /** The customer writes in Latin letters: the question after the colours in French. */
+  french = false
 ): Promise<{ sent: number; dropped: number }> {
   if (!Array.isArray(rawActions) || rawActions.length === 0) return { sent: 0, dropped: 0 };
   const base = publicBaseUrl();
@@ -203,7 +211,15 @@ export async function sendBotActions(
   }
   const { plans, dropped } = planned;
   if (dropped.length) console.log(`[Facebook bot] ${conversation.id}: actions dropped`, dropped);
-  return { sent: await sendPlans(conversation, token, base, plans), dropped: dropped.length };
+  const sent = await sendPlans(conversation, token, base, plans);
+  // The colours are out: which one, after their pictures.
+  if (sent > 0 && plans.some((plan) => plan.type === "colours")) {
+    const text = colourQuestion(french);
+    await sendTracked(conversation, { text, attachmentType: null }, (metadata) =>
+      sendMessage(conversation.page.pageId, token, { psid: conversation.psid, text, metadata }).then((result) => result.message_id ?? null)
+    ).catch((error) => console.warn(`[Facebook bot] ${conversation.id}: colour question not sent:`, error instanceof Error ? error.message : error));
+  }
+  return { sent, dropped: dropped.length };
 }
 
 /**

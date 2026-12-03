@@ -839,7 +839,7 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
   // It speaks of pictures: they must go out, or the code says there are none
   // and writes the colours (no public https address, none with a picture...).
   const cardIds = cards.map((card) => card.id);
-  if (!askedOwner && promisesPictures(reply)) {
+  if (!askedOwner && promisesPictures(reply, answer.actions.length > 0)) {
     const products = await loadActionProducts(conversation.workspaceId);
     if (!publicBaseUrl() || planActions(answer.actions, products, cardIds).plans.length === 0) {
       reply = replyWithoutPictures(reply, { actions: answer.actions, products, preferred: cardIds, french: writesFrench(history) });
@@ -856,7 +856,7 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
 
   return deliver(reply, orderReady, async () => {
     // The pictures or the comparison it asked for, after its words.
-    if (answer.actions.length && !askedOwner) await sendBotActions(conversation, answer.actions, cardIds);
+    if (answer.actions.length && !askedOwner) await sendBotActions(conversation, answer.actions, cardIds, writesFrench(history));
     // Several models fit: their pictures, each with its size and price, to choose from.
     if (answer.measured?.kind === "choose") {
       const fitting = answer.measured.productIds.flatMap((id) => catalog.products.filter((product) => product.id === id));

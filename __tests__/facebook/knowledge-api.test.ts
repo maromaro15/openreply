@@ -295,6 +295,8 @@ describe("/api/bot/test", () => {
       onMessenger: false,
       button: "نحب هذا",
       sets: [{ type: "colours", cards: [{ title: "12-04 Gris", imagePath: `/api/public/media/${"G".repeat(32)}` }] }],
+      // Then which one, as on Messenger after the colours.
+      question: "واش من لون عجبك؟ اضغط «نحب هذا» تحت الصورة تاعو، ولا قولي الكود.",
     });
 
     // Nothing to show with a handoff, even when the model asked for pictures.
@@ -328,6 +330,8 @@ describe("/api/bot/test", () => {
       kind: "reply",
       text: "عندنا زوج موديلات في هذا المنشور: Moquette 2 m (25 متر × 2 متر، 1050 دج للمتر المربع)، وMoquette 4 m (25 متر × 4 متر، 1050 دج للمتر المربع). أنهي تحب؟",
     });
+    // Models to choose from: the choice is the question, none after.
+    expect(data.pictures.question).toBeNull();
     expect(data.pictures.sets).toEqual([
       {
         type: "compare",

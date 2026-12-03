@@ -1079,7 +1079,7 @@ describe("the bot's pictures (phase 13)", () => {
   it("sends the pictures it asked for, after its words", async () => {
     says({ actions: COLOURS });
     await expect(processBotReplyJob(job())).resolves.toBe("replied");
-    expect(pictures.sendBotActions).toHaveBeenCalledWith(expect.objectContaining({ id: "conv_1", psid: "psid_1" }), COLOURS, expect.any(Array));
+    expect(pictures.sendBotActions).toHaveBeenCalledWith(expect.objectContaining({ id: "conv_1", psid: "psid_1" }), COLOURS, expect.any(Array), false);
     expect(graph.sendMessage.mock.invocationCallOrder[0]).toBeLessThan(pictures.sendBotActions.mock.invocationCallOrder[0]);
   });
 
@@ -1088,6 +1088,10 @@ describe("the bot's pictures (phase 13)", () => {
     says({ reply: "تفضل، هادو هما الصور والألوان اللي متوفرة", actions: COLOURS });
     await expect(processBotReplyJob(job())).resolves.toBe("replied");
     expect(graph.sendMessage.mock.calls[0][2].text).toMatch(/^سمحلي، ما عنديش الصور نبعثهملك درك\./);
+    // Any words that show pictures, not one sentence: production's «ها هي كامل الألوان».
+    says({ reply: "تفضل ها هي كامل الألوان، واش من كولور عجبتك؟", actions: COLOURS });
+    await expect(processBotReplyJob(job())).resolves.toBe("replied");
+    expect(graph.sendMessage.mock.calls.at(-1)?.[2].text).toMatch(/^سمحلي، ما عنديش الصور نبعثهملك درك\./);
   });
 
   it("sends none with a handoff, a refused reply or an empty list", async () => {

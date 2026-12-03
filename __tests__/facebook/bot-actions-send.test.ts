@@ -20,7 +20,7 @@ vi.mock("@/lib/facebook/templates-send", async (importOriginal) => ({
 
 import { FacebookApiError } from "../../lib/facebook/graph";
 import { decodePostbackPayload } from "../../lib/facebook/postbacks";
-import { sendBotActions, sendProductPicture } from "../../lib/facebook/bot-actions-send";
+import { colourQuestion, sendBotActions, sendProductPicture } from "../../lib/facebook/bot-actions-send";
 
 const conversation = {
   id: "conv_1", workspaceId: "ws_a", psid: "psid_1",
@@ -64,6 +64,27 @@ describe("the bot's pictures", () => {
     expect(row.replyToMid).toBeUndefined();
     expect(db.facebookMessage.updateMany).toHaveBeenCalledWith({ where: { id: "row_1", mid: null }, data: { mid: "m_t1" } });
     expect(db.product.findMany.mock.calls[0][0].where).toEqual({ workspaceId: "ws_a", status: "ACTIVE" });
+    // Then which one, after the pictures, stored too.
+    expect(send.sendMessage.mock.calls.map((call) => call[2].text)).toEqual(["واش من لون عجبك؟ اضغط «نحب هذا» تحت الصورة تاعو، ولا قولي الكود."]);
+    expect(send.sendTemplateMessage.mock.invocationCallOrder[0]).toBeLessThan(send.sendMessage.mock.invocationCallOrder[0]);
+    expect(db.facebookMessage.create.mock.calls[1][0].data).toMatchObject({ author: "BOT", text: colourQuestion(false), attachmentType: null });
+  });
+
+  it("asks which colour in French to a customer who writes in Latin letters, and never after a comparison or nothing sent", async () => {
+    await sendBotActions(conversation, [{ type: "send_colours", product: "WP-12", colours: [] }], [], true);
+    expect(send.sendMessage.mock.calls.map((call) => call[2].text)).toEqual([colourQuestion(true)]);
+    expect(colourQuestion(true)).toMatch(/^Quelle couleur vous plaît \?/);
+
+    vi.clearAllMocks();
+    db.facebookMessage.create.mockResolvedValue({ id: "row_c" });
+    send.sendTemplateMessage.mockResolvedValue({ messageId: "m_t" });
+    db.product.findMany.mockResolvedValue([PRODUCT, { ...PRODUCT, id: "prod_2", name: "Autre", code: "AU-1" }]);
+    await sendBotActions(conversation, [{ type: "compare", products: ["WP-12", "AU-1"] }]);
+    expect(send.sendMessage).not.toHaveBeenCalled();
+
+    send.sendTemplateMessage.mockRejectedValue(new FacebookApiError("token", "token_invalid"));
+    await sendBotActions(conversation, [{ type: "send_colours", product: "WP-12", colours: [] }]);
+    expect(send.sendMessage).not.toHaveBeenCalled();
   });
 
   it("sends nothing from an address Messenger cannot reach", async () => {
@@ -79,7 +100,7 @@ describe("the bot's pictures", () => {
     const result = await sendBotActions(conversation, [{ type: "send_colours", product: "WP-12", colours: ["12-04", "12-01"] }]);
     expect(result.sent).toBe(2);
     const grey = `https://app.lina.dz/api/public/media/${"G".repeat(32)}`;
-    expect(send.sendMessage.mock.calls.map((call) => call[2].text)).toEqual(["12-04 Gris", "12-01 Blanc"]);
+    expect(send.sendMessage.mock.calls.map((call) => call[2].text)).toEqual(["12-04 Gris", "12-01 Blanc", colourQuestion(false)]);
     expect(send.sendTemplateMessage.mock.calls[1][2].message).toEqual({ attachment: { type: "image", payload: { url: grey, is_reusable: true } } });
     expect(send.sendMessage.mock.invocationCallOrder[0]).toBeLessThan(send.sendTemplateMessage.mock.invocationCallOrder[1]);
     const rows = db.facebookMessage.create.mock.calls.map((call) => call[0].data);
@@ -89,6 +110,7 @@ describe("the bot's pictures", () => {
       [null, "image", grey],
       ["12-01 Blanc", null, null],
       [null, "image", `https://app.lina.dz/api/public/media/${"B".repeat(32)}`],
+      [colourQuestion(false), null, null],
     ]);
 
     vi.clearAllMocks();

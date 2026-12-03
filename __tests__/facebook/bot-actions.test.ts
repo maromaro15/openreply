@@ -452,10 +452,29 @@ describe("a name several products share, and a reply that speaks of pictures", (
   const ask = [{ type: "send_colours", product: "بديل ورق الجدران", colours: [] }];
 
   it("the shared name is the product this conversation is about", () => {
-    expect(planActions(ask, copies).dropped).toEqual([{ reason: "ambiguous_product", detail: "بديل ورق الجدران" }]);
     const planned = planActions(ask, copies, ["p-copy1"]);
     expect(planned.plans).toMatchObject([{ type: "colours", productId: "p-copy1" }]);
     expect(planned.plans[0].cards).toHaveLength(3);
+  });
+
+  it("colours of a name several cards share: the card with their pictures, never nothing", () => {
+    // Like production: two cards, the same colour codes; only one has their pictures.
+    const bare = { ...wallpaper, id: "p-bare", variants: wallpaper.variants.map((variant, index) => ({ ...variant, imagePath: index ? null : variant.imagePath })) };
+    const full = { ...wallpaper, id: "p-full", code: null };
+    for (const preferred of [[], ["p-bare", "p-full"], ["p-full", "p-bare"]]) {
+      const planned = planActions(ask, [bare, full], preferred);
+      expect(planned.dropped).toEqual([]);
+      expect(planned.plans).toMatchObject([{ type: "colours", productId: "p-full" }]);
+      expect(planned.plans[0].cards.map((card) => card.title)).toEqual([
+        "88021 رمادي فاتح مع رمادي",
+        "رمادي فاتح مع أنتراسيت رمادي فاتح مع أنتراسيت",
+        "رمادي فاتح مع رمادي رمادي فاتح مع رمادي",
+      ]);
+    }
+    // The same pictures: the one this conversation names first.
+    expect(planActions(ask, copies, ["p-copy2", "p-copy1"]).plans).toMatchObject([{ productId: "p-copy2" }]);
+    // Asked colours count, not all of them: the first colour has its picture on both.
+    expect(planActions([{ ...ask[0], colours: ["88021"] }], [bare, full], ["p-bare", "p-full"]).plans).toMatchObject([{ productId: "p-bare" }]);
   });
 
   it("knows when a reply says pictures are here", () => {
@@ -465,6 +484,22 @@ describe("a name several products share, and a reply that speaks of pictures", (
     // Asking the customer for a photo, or colours in words: not a promise.
     expect(promisesPictures("ابعثلي صورة الحيط باش نشوف.")).toBe(false);
     expect(promisesPictures("متوفر في الرمادي والبيج.")).toBe(false);
+  });
+
+  it("knows it in any words, not one sentence: «ها هي كامل الألوان» too", () => {
+    // Production, 2026-12-03: no «صور» in it, and nothing was sent.
+    expect(promisesPictures("تفضل ها هي كامل الألوان، واش من كولور عجبتك؟")).toBe(true);
+    expect(promisesPictures("هاهم ليك الألوان كامل. واش من كولور عجبتك فيهم؟")).toBe(true);
+    expect(promisesPictures("وهاذو هما الكولورات اللي عندنا")).toBe(true);
+    expect(promisesPictures("بعثتلك الصور تاع الرمادي")).toBe(true);
+    expect(promisesPictures("Voilà toutes les couleurs !")).toBe(true);
+    // The model asked for pictures: any such sentence.
+    expect(promisesPictures("تفضل ها هو.", true)).toBe(true);
+    expect(promisesPictures("تفضل ها هو.")).toBe(false);
+    // Another sentence, or words in which «ها هي» is only letters: not a promise.
+    expect(promisesPictures("هادي هي الأسعار. الألوان اللي كاينين: رمادي وبيج.")).toBe(false);
+    expect(promisesPictures("كاين في الرمادي، البني، البيج والأبيض بعدة درجات.")).toBe(false);
+    expect(promisesPictures("الكولورات تاعها هما الرمادي والبيج")).toBe(false);
   });
 
   it("none goes out: the code says so, with the colours in writing, each once", () => {

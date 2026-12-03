@@ -16,7 +16,7 @@ import { prisma } from "@/lib/db/client";
 import { landingUrlFor } from "@/lib/facebook/comments";
 import { loadVoiceForBot } from "@/lib/voice/store";
 import { BOT_TEST_LIMIT_PER_HOUR, rateLimitedResponse, takeWorkspaceQuota } from "@/lib/limits/rate-limit";
-import { LIKE_BUTTON, loadActionProducts, publicBaseUrl } from "@/lib/facebook/bot-actions-send";
+import { colourQuestion, LIKE_BUTTON, loadActionProducts, publicBaseUrl } from "@/lib/facebook/bot-actions-send";
 import {
   buildCatalogSection,
   catalogReferenceTexts,
@@ -149,7 +149,7 @@ export async function POST(request: NextRequest) {
       ? planActions(answer.actions, actionProducts, cards.map((card) => card.id)).plans
       : [];
   // As on Messenger: a reply that speaks of pictures none of which goes out says so, with the colours in writing.
-  if (decision.kind === "reply" && plans.length === 0 && promisesPictures(decision.text)) {
+  if (decision.kind === "reply" && plans.length === 0 && promisesPictures(decision.text, answer.actions.length > 0)) {
     decision = {
       ...decision,
       text: replyWithoutPictures(decision.text, {
@@ -170,6 +170,8 @@ export async function POST(request: NextRequest) {
             type: plan.type,
             cards: plan.cards.map(({ title, subtitle, imagePath }) => ({ title, subtitle, imagePath })),
           })),
+          /** As on Messenger: after the colours' pictures, which one. */
+          question: plans.some((plan) => plan.type === "colours") ? colourQuestion(french) : null,
         }
       : null;
 

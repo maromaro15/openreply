@@ -24,6 +24,8 @@ type Pictures = {
   onMessenger: boolean;
   button: string;
   sets: { type: "colours" | "compare"; cards: { title: string; subtitle: string | null; imagePath: string }[] }[];
+  /** After the colours' pictures, as on Messenger: which one. */
+  question: string | null;
 };
 
 type Turn =
@@ -64,11 +66,11 @@ function CustomerNote({ turn }: { turn: Extract<Turn, { from: "bot" }> }) {
   );
 }
 
-/** The cards it would send after its words, as Messenger would show them. */
+/** The cards it would send after its words, then its question, as Messenger would show them. */
 function PicturesNote({ pictures }: { pictures: Pictures }) {
   const { t } = useFbI18n();
   return (
-    <div className="w-full max-w-[80%] space-y-2">
+    <div className="flex w-full max-w-[80%] flex-col items-end space-y-2">
       {pictures.sets.map((set, index) => (
         <div key={index} className="space-y-1">
           <p className="text-[11px] text-muted">
@@ -76,7 +78,7 @@ function PicturesNote({ pictures }: { pictures: Pictures }) {
           </p>
           <ul className="flex gap-2 overflow-x-auto pb-1">
             {set.cards.map((card, position) => (
-              <li key={position} className="w-28 shrink-0 overflow-hidden rounded border border-border bg-surface">
+              <li key={position} className="w-40 shrink-0 overflow-hidden rounded-lg border border-border bg-surface">
                 {/* eslint-disable-next-line @next/next/no-img-element -- a product picture served by this app */}
                 <img src={card.imagePath} alt="" loading="lazy" className="block aspect-square w-full object-cover" />
                 <p dir="auto" className="truncate px-1.5 pt-1 text-[11px] font-medium text-foreground">{card.title}</p>
@@ -87,6 +89,12 @@ function PicturesNote({ pictures }: { pictures: Pictures }) {
           </ul>
         </div>
       ))}
+      {pictures.question && (
+        <div className="max-w-full rounded-lg bg-foreground px-3 py-2 text-sm text-white">
+          <p dir="auto" className="whitespace-pre-wrap">{pictures.question}</p>
+          <p className="mt-1 text-[10px] text-white/75">{t("Bot")}</p>
+        </div>
+      )}
       {!pictures.onMessenger && (
         <p className="text-[11px] text-warning">{t("On Messenger, pictures go out only once the app runs on a public https address.")}</p>
       )}
@@ -117,12 +125,20 @@ export default function BotTester({ botEnabled, aiConfigured }: { botEnabled: bo
   async function ask() {
     const message = draft.trim();
     if (!message || busy) return;
-    // The bot's earlier answers, as the test conversation so far.
+    // The bot's earlier answers, as the test conversation so far: its words, then the
+    // pictures and the question after them, as Messenger keeps them for the bot.
     const history = turns.flatMap((turn): { from: "customer" | "page"; text: string }[] =>
       turn.from === "customer"
         ? [{ from: "customer", text: turn.text }]
         : turn.decision.kind === "reply"
-          ? [{ from: "page", text: turn.decision.text }]
+          ? [
+              { from: "page", text: turn.decision.text },
+              ...(turn.pictures?.sets ?? []).map((set) => ({
+                from: "page" as const,
+                text: `[sent pictures: ${set.cards.map((card) => card.title).join(" · ")}]`.slice(0, 2000),
+              })),
+              ...(turn.pictures?.question ? [{ from: "page" as const, text: turn.pictures.question }] : []),
+            ]
           : []
     );
     setBusy(true);
