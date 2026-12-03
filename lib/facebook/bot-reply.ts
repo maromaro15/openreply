@@ -44,7 +44,8 @@ import { goalCollectsOrder, type CustomerStateValue } from "@/lib/bot/persona";
 import { isOrderReady } from "@/lib/bot/persona-store";
 import { photoQuestion, recognitionPromptLine, yesOrNo, type PhotoAnswer, type Recognition } from "@/lib/catalog/recognize";
 import { IMAGE, parseImageAnalysis, recognizedProductIds } from "./image-recognition";
-import { PICTURES, sendBotActions, sendChoiceCards, sendProductPicture } from "./bot-actions-send";
+import { loadActionProducts, PICTURES, publicBaseUrl, sendBotActions, sendChoiceCards, sendProductPicture } from "./bot-actions-send";
+import { planActions, promisesPictures, replyWithoutPictures } from "@/lib/bot/actions";
 import { sizeAndPrice } from "@/lib/bot/measure";
 import { postModels } from "@/lib/catalog/models";
 import { ltrCodes } from "@/lib/catalog/bidi";
@@ -835,6 +836,15 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
     askedOwner = true;
   }
   if (reply === null) return "ignored";
+  // It speaks of pictures: they must go out, or the code says there are none
+  // and writes the colours (no public https address, none with a picture...).
+  const cardIds = cards.map((card) => card.id);
+  if (!askedOwner && promisesPictures(reply)) {
+    const products = await loadActionProducts(conversation.workspaceId);
+    if (!publicBaseUrl() || planActions(answer.actions, products, cardIds).plans.length === 0) {
+      reply = replyWithoutPictures(reply, { actions: answer.actions, products, preferred: cardIds, french: writesFrench(history) });
+    }
+  }
 
   // The model took a few seconds: is the conversation still the bot's?
   const fresh = await prisma.facebookConversation.findUnique({
@@ -846,7 +856,7 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
 
   return deliver(reply, orderReady, async () => {
     // The pictures or the comparison it asked for, after its words.
-    if (answer.actions.length && !askedOwner) await sendBotActions(conversation, answer.actions);
+    if (answer.actions.length && !askedOwner) await sendBotActions(conversation, answer.actions, cardIds);
     // Several models fit: their pictures, each with its size and price, to choose from.
     if (answer.measured?.kind === "choose") {
       const fitting = answer.measured.productIds.flatMap((id) => catalog.products.filter((product) => product.id === id));

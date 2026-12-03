@@ -173,14 +173,20 @@ function indexCatalog(products: ActionProduct[]): Catalog {
 
 type Found<T> = { item: T } | { reason: string };
 
-/** By its exact name (folded), then by its code in any spelling. */
-function findProduct(catalog: Catalog, raw: unknown): Found<ActionProduct> {
+/**
+ * By its exact name (folded), then by its code in any spelling. A name
+ * several products share: the one this conversation is about (`preferred`,
+ * its full cards), when only one of them is.
+ */
+function findProduct(catalog: Catalog, raw: unknown, preferred: string[] = []): Found<ActionProduct> {
   const text = oneLine(raw);
   if (!text || text.length > MAX_NAME_LENGTH) return { reason: "unknown_product" };
   const named = catalog.byName.get(foldName(text)) ?? [];
   if (named.length === 1) return { item: named[0] };
   const coded = catalog.byCode.get(codeKey(text));
   if (coded) return { item: coded };
+  const shown = named.filter((product) => preferred.includes(product.id));
+  if (shown.length === 1) return { item: shown[0] };
   // Two products with one name and no code to tell them apart: guessing could show the wrong one.
   return { reason: named.length > 1 ? "ambiguous_product" : "unknown_product" };
 }
@@ -287,7 +293,9 @@ function asAction(value: unknown): Action | null {
  */
 export function planActions(
   raw: unknown,
-  products: ActionProduct[]
+  products: ActionProduct[],
+  /** The products this conversation is about: a name several products share is one of these. */
+  preferred: string[] = []
 ): { plans: ActionPlan[]; dropped: DroppedAction[] } {
   const plans: ActionPlan[] = [];
   const dropped: DroppedAction[] = [];
@@ -322,7 +330,7 @@ export function planActions(
     }
 
     if (action.type === "send_colours") {
-      const found = findProduct(catalog, action.product);
+      const found = findProduct(catalog, action.product, preferred);
       if ("reason" in found) {
         dropped.push({ reason: found.reason, detail: detail(action.product) });
         continue;
@@ -378,7 +386,7 @@ export function planActions(
       const seen = new Set<string>();
       let cards: ActionCard[] = [];
       for (const name of stringList(action.products)) {
-        const found = findProduct(catalog, name);
+        const found = findProduct(catalog, name, preferred);
         if ("reason" in found) {
           dropped.push({ reason: found.reason, detail: detail(name) });
           continue;
@@ -411,6 +419,46 @@ export function planActions(
   }
 
   return { plans, dropped };
+}
+
+// ─── A reply that speaks of pictures none of which goes out ─────────────────
+
+/** The reply says pictures are here or on their way: «هاهي الصور», «voici les photos». */
+export function promisesPictures(text: string): boolean {
+  return (
+    /صور|صورة|تصاور|تصويرة|photo|image/i.test(text) &&
+    /ها ?هي|ها ?هم|هاذي|هادي|هادو|هاذو|هذو هما|هذه هي|بعثتلك|نبعثلك|راني باعث|voici|voilà|je vous envoie|ci-dessous/i.test(text)
+  );
+}
+
+/**
+ * The reply, unless it says pictures are here while none goes out: then the
+ * code's own words, with the product's colours in writing (the owner,
+ * 2026-12-03). The product is the one the model asked pictures of, else the
+ * first one this conversation is about.
+ */
+export function replyWithoutPictures(
+  reply: string,
+  { actions, products, preferred = [], french }: { actions: unknown; products: ActionProduct[]; preferred?: string[]; french: boolean }
+): string {
+  if (!promisesPictures(reply)) return reply;
+  const asked = stringList(actions).map(asAction).find((action) => action?.type === "send_colours");
+  const found = asked ? findProduct(indexCatalog(products), asked.product, preferred) : null;
+  const product = found && "item" in found ? found.item : products.find((candidate) => candidate.id === preferred[0]);
+  const names = new Set<string>();
+  const colours = (product?.variants ?? []).flatMap((variant) => {
+    const name = oneLine(variant.name) || oneLine(variant.code);
+    const code = oneLine(variant.code);
+    if (!name || names.has(foldName(name))) return [];
+    names.add(foldName(name));
+    return [code && foldName(code) !== foldName(name) ? `${code} (${name})` : name];
+  });
+  if (french) {
+    const none = "Je n'ai pas de photos à vous envoyer pour le moment.";
+    return product && colours.length ? `${none} Les couleurs de ${oneLine(product.name)} : ${colours.join(", ")}. Laquelle vous plaît ?` : none;
+  }
+  const none = "سمحلي، ما عنديش الصور نبعثهملك درك.";
+  return product && colours.length ? `${none} الألوان اللي كاينين في ${oneLine(product.name)}: ${colours.join("، ")}. واش من لون يعجبك؟` : none;
 }
 
 // ─── The prompt ─────────────────────────────────────────────────────────────

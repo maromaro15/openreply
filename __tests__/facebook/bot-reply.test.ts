@@ -1079,8 +1079,15 @@ describe("the bot's pictures (phase 13)", () => {
   it("sends the pictures it asked for, after its words", async () => {
     says({ actions: COLOURS });
     await expect(processBotReplyJob(job())).resolves.toBe("replied");
-    expect(pictures.sendBotActions).toHaveBeenCalledWith(expect.objectContaining({ id: "conv_1", psid: "psid_1" }), COLOURS);
+    expect(pictures.sendBotActions).toHaveBeenCalledWith(expect.objectContaining({ id: "conv_1", psid: "psid_1" }), COLOURS, expect.any(Array));
     expect(graph.sendMessage.mock.invocationCallOrder[0]).toBeLessThan(pictures.sendBotActions.mock.invocationCallOrder[0]);
+  });
+
+  it("never says «هاهي الصور» when no picture can go out", async () => {
+    // Here the app has no public https address: Messenger could fetch no picture.
+    says({ reply: "تفضل، هادو هما الصور والألوان اللي متوفرة", actions: COLOURS });
+    await expect(processBotReplyJob(job())).resolves.toBe("replied");
+    expect(graph.sendMessage.mock.calls[0][2].text).toMatch(/^سمحلي، ما عنديش الصور نبعثهملك درك\./);
   });
 
   it("sends none with a handoff, a refused reply or an empty list", async () => {

@@ -4,6 +4,8 @@ import {
   ACTIONS_RESPONSE_SCHEMA,
   actionsPromptSection,
   planActions,
+  promisesPictures,
+  replyWithoutPictures,
   type ActionProduct,
 } from "../../lib/bot/actions";
 
@@ -430,5 +432,52 @@ describe("the actions section of the prompt", () => {
 
   it("holds no digit, so the guard learns no number from it", () => {
     expect(text).not.toMatch(/\p{Nd}/u);
+  });
+});
+
+describe("a name several products share, and a reply that speaks of pictures", () => {
+  // Like the local «بديل ورق الجدران»: one card with a code, two copies without.
+  const wallpaper: ActionProduct = {
+    ...papier,
+    id: "p-wall",
+    name: "بديل ورق الجدران",
+    code: "88021",
+    variants: [
+      { code: "88021", name: "رمادي فاتح مع رمادي", available: true, imagePath: "/uploads/w1.jpg" },
+      { code: "رمادي فاتح مع أنتراسيت", name: "رمادي فاتح مع أنتراسيت", available: true, imagePath: "/uploads/w2.jpg" },
+      { code: "رمادي فاتح مع رمادي", name: "رمادي فاتح مع رمادي", available: true, imagePath: "/uploads/w3.jpg" },
+    ],
+  };
+  const copies = [wallpaper, { ...wallpaper, id: "p-copy1", code: null }, { ...wallpaper, id: "p-copy2", code: null }];
+  const ask = [{ type: "send_colours", product: "بديل ورق الجدران", colours: [] }];
+
+  it("the shared name is the product this conversation is about", () => {
+    expect(planActions(ask, copies).dropped).toEqual([{ reason: "ambiguous_product", detail: "بديل ورق الجدران" }]);
+    const planned = planActions(ask, copies, ["p-copy1"]);
+    expect(planned.plans).toMatchObject([{ type: "colours", productId: "p-copy1" }]);
+    expect(planned.plans[0].cards).toHaveLength(3);
+  });
+
+  it("knows when a reply says pictures are here", () => {
+    expect(promisesPictures("تفضل، هادو هما الصور والألوان اللي متوفرة")).toBe(true);
+    expect(promisesPictures("تفضل هاهي صور الألوان المتوفرة.")).toBe(true);
+    expect(promisesPictures("Voici les photos des couleurs.")).toBe(true);
+    // Asking the customer for a photo, or colours in words: not a promise.
+    expect(promisesPictures("ابعثلي صورة الحيط باش نشوف.")).toBe(false);
+    expect(promisesPictures("متوفر في الرمادي والبيج.")).toBe(false);
+  });
+
+  it("none goes out: the code says so, with the colours in writing, each once", () => {
+    const options = { actions: ask, products: copies, preferred: ["p-wall"], french: false };
+    expect(replyWithoutPictures("تفضل، هادو هما الصور والألوان اللي متوفرة", options)).toBe(
+      "سمحلي، ما عنديش الصور نبعثهملك درك. الألوان اللي كاينين في بديل ورق الجدران: 88021 (رمادي فاتح مع رمادي)، رمادي فاتح مع أنتراسيت. واش من لون يعجبك؟"
+    );
+    expect(replyWithoutPictures("Voici les photos.", { ...options, french: true })).toBe(
+      "Je n'ai pas de photos à vous envoyer pour le moment. Les couleurs de بديل ورق الجدران : 88021 (رمادي فاتح مع رمادي), رمادي فاتح مع أنتراسيت. Laquelle vous plaît ?"
+    );
+    // No product to name: only that there are no pictures.
+    expect(replyWithoutPictures("هاهي الصور", { actions: [], products: copies, french: false })).toBe("سمحلي، ما عنديش الصور نبعثهملك درك.");
+    // A reply that promises nothing stays as it is.
+    expect(replyWithoutPictures("متوفر في الرمادي.", options)).toBe("متوفر في الرمادي.");
   });
 });

@@ -179,7 +179,12 @@ export async function sendProductPicture(conversation: Conversation, productId: 
  * Plan the model's actions against the catalog and send them. Never throws:
  * the text reply already went out, and a picture that fails is only logged.
  */
-export async function sendBotActions(conversation: Conversation, rawActions: unknown): Promise<{ sent: number; dropped: number }> {
+export async function sendBotActions(
+  conversation: Conversation,
+  rawActions: unknown,
+  /** The products this conversation is about: a name several products share is one of these. */
+  preferred: string[] = []
+): Promise<{ sent: number; dropped: number }> {
   if (!Array.isArray(rawActions) || rawActions.length === 0) return { sent: 0, dropped: 0 };
   const base = publicBaseUrl();
   if (!base) {
@@ -190,7 +195,7 @@ export async function sendBotActions(conversation: Conversation, rawActions: unk
   let token: string;
   try {
     token = pageToken(conversation.page);
-    planned = planActions(rawActions, await loadActionProducts(conversation.workspaceId));
+    planned = planActions(rawActions, await loadActionProducts(conversation.workspaceId), preferred);
   } catch (error) {
     // The reply is out and the job must go on (an order may be ready): no pictures this time.
     console.warn(`[Facebook bot] ${conversation.id}: actions skipped:`, error instanceof Error ? error.message : error);

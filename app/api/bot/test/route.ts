@@ -1,9 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { jsonError, requireWorkspace } from "@/lib/agency/http";
-import { planActions } from "@/lib/bot/actions";
+import { planActions, promisesPictures, replyWithoutPictures } from "@/lib/bot/actions";
 import { answerCustomer } from "@/lib/bot/answer";
-import { handoffText, SYSTEM_REASONS } from "@/lib/bot/classify";
+import { handoffText, SYSTEM_REASONS, type BotDecision } from "@/lib/bot/classify";
 import { getBotMaxFullCards } from "@/lib/ai/env";
 import { getBotSettings, listKnowledge } from "@/lib/bot/knowledge";
 import { mergeOrder, orderSummary, parseOrderDraft } from "@/lib/bot/order";
@@ -126,7 +126,7 @@ export async function POST(request: NextRequest) {
   const readyReason =
     collects && settings.orderFields.length > 0 ? SYSTEM_REASONS.orderReady : SYSTEM_REASONS.readyToBuy;
   // As in a conversation: a complete order outranks a refused reply.
-  const decision =
+  let decision: BotDecision =
     orderReady && answer.decision.kind === "handoff" && answer.decision.source !== "model"
       ? { kind: "handoff" as const, category: "ORDER_READY" as const, reason: readyReason, source: "system" as const }
       : answer.decision;
@@ -146,8 +146,20 @@ export async function POST(request: NextRequest) {
         },
       ].filter((plan) => plan.cards.length > 0)
     : actionProducts.length
-      ? planActions(answer.actions, actionProducts).plans
+      ? planActions(answer.actions, actionProducts, cards.map((card) => card.id)).plans
       : [];
+  // As on Messenger: a reply that speaks of pictures none of which goes out says so, with the colours in writing.
+  if (decision.kind === "reply" && plans.length === 0 && promisesPictures(decision.text)) {
+    decision = {
+      ...decision,
+      text: replyWithoutPictures(decision.text, {
+        actions: answer.actions,
+        products: actionProducts.length ? actionProducts : await loadActionProducts(context.workspaceId),
+        preferred: cards.map((card) => card.id),
+        french,
+      }),
+    };
+  }
   const pictures =
     plans.length > 0
       ? {
