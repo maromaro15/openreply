@@ -77,8 +77,8 @@ export async function loadCatalogForBot(workspaceId: string): Promise<{
     products: products.map((product) => ({
       id: product.id,
       name: product.name,
-      // A product from the catalog link carries an internal code (ND-01…) no buyer has ever seen: buyers know the colours' codes.
-      code: product.source === "CATALOG_LINK" ? null : product.code,
+      // The catalog link's codes (ND-01…) too: the brand writes them in its posts (2026-12-03).
+      code: product.code,
       price: product.price,
       available: product.available,
       landingUrl: product.landingUrl,

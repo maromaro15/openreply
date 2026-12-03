@@ -306,6 +306,17 @@ describe("the products a conversation mentions", () => {
       }
     );
 
+    it.each(["ND-04", "nd04", "ND 4", "nd-4", "Nd 004", "شحال ND4؟", "ND-٠٤"])("finds the post's code ND-04 written %s", (text) => {
+      const posted = [product({ id: "nd4", name: "بديل الرخام", code: "ND-04" }), product({ id: "nd40", name: "Lambris", code: "ND-40" })];
+      expect(ids(text, posted)).toEqual(["nd4"]);
+    });
+
+    it("leaves colour codes as they are: 04 is not 4", () => {
+      const colours = [product({ id: "p", name: "Parquet", variants: [{ code: "04", name: null, available: true, price: null }] })];
+      expect(ids("اللون 04", colours)).toEqual(["p"]);
+      expect(ids("اللون 4", colours)).toEqual([]);
+    });
+
     it("reads Arabic-Indic and Persian digits", () => {
       expect(ids("٣٤٥")).toEqual(["lambris"]);
       expect(ids("بشحال ۳۴۵؟")).toEqual(["lambris"]);

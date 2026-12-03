@@ -151,7 +151,7 @@ const productSchema = (limits: FormLimits, minPhotos: number) =>
     name: text(200).min(1),
     /**
      * The form no longer asks for it: the server gives the brand's next free code
-     * (ND-01, ND-02…), an internal one only the dashboard shows. Still read from
+     * (ND-01, ND-02…), written in the posts and read by the bot. Still read from
      * a phone that typed one before.
      */
     code: optionalText(40),

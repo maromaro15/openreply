@@ -306,6 +306,9 @@ interface CodeIndex {
   longest: number;
 }
 
+/** "ND-04", "nd04" and "ND 4" are one code: zeros that start a number after a letter do not count. Colour codes ("04") stay as they are. */
+const lookupKey = (key: string) => key.replace(/(?<=\p{L})0+(?=\d)/gu, "");
+
 function indexCodes(products: CatalogProduct[]): CodeIndex {
   const ids = new Map<string, string[]>();
   // Colour codes repeat from product to product ("1" to "30"): each is read once.
@@ -315,7 +318,7 @@ function indexCodes(products: CatalogProduct[]): CodeIndex {
     if (typeof code !== "string") return;
     let key = keys.get(code);
     if (key === undefined) {
-      key = normalizeCode(fold(code));
+      key = lookupKey(normalizeCode(fold(code)));
       keys.set(code, key);
     }
     if (!key || key.length > MAX_CODE_LENGTH) return;
@@ -369,9 +372,10 @@ function codeMentions(tokens: Token[], folded: string, codes: CodeIndex): Mentio
     for (let j = i; j < tokens.length; j++) {
       if (j > i && !CODE_GAP.test(folded.slice(tokens[j - 1].end, tokens[j].start))) break;
       key += tokens[j].code;
-      if (key.length > codes.longest) break;
-      const ids = codes.ids.get(key);
-      if (ids && (!needsContext(key) || hasContext(tokens, i, folded))) match = { ids, last: j };
+      const lookup = lookupKey(key);
+      if (lookup.length > codes.longest) break;
+      const ids = codes.ids.get(lookup);
+      if (ids && (!needsContext(lookup) || hasContext(tokens, i, folded))) match = { ids, last: j };
     }
     if (!match) {
       const glued = CONTEXT_PREFIX.exec(tokens[i].text);

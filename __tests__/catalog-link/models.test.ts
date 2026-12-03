@@ -44,6 +44,7 @@ describe("the model the buyer chose", () => {
 
   it("by its code, its name, or a «نحب هذا» tap", () => {
     expect(chosenModel(MODELS, said("نحب ND-02"))).toBe("a");
+    for (const text of ["nd02", "ND 2", "شحال nd-2؟"]) expect(chosenModel(MODELS, said(text))).toBe("a");
     expect(chosenModel(MODELS, said("👍 نحب هذا: مربعات لاصقة 50×70"))).toBe("b");
   });
 
@@ -98,6 +99,11 @@ describe("a post's models in a conversation", () => {
       prompt: { names: ["مربعات لاصقة 70×70 (ND-02)", "مربعات لاصقة 50×70"], chosen: null },
       choose: { productIds: ["a", "b"], asked: 1 },
     });
+  });
+
+  it("a code in the first message: that model at once, never «أنهي تحب؟»", () => {
+    const post = postModels(ids, MODELS, [{ from: "customer", text: "شحال nd 2؟" }]);
+    expect(post).toMatchObject({ chosen: "a", cardIds: ["a"], prompt: { chosen: "مربعات لاصقة 70×70 (ND-02)" }, choose: undefined });
   });
 
   it("after it: that model alone, and no question", () => {
