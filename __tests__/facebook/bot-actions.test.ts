@@ -574,6 +574,10 @@ describe("the colours the customer asks about: all of them, by code and name", (
     expect(colourReply("كاين بني، أبيض، رمادي، وردي واسود.", { ...base, actions: send("مربعات لاصقة") })).toBe(
       `ما عنديش تصاور الألوان درك. الألوان تاع مربعات لاصقة: ${tilesList}. واش من لون يعجبك؟`
     );
+    // Its own offer of pictures goes: none here (production, 2026-12-03).
+    expect(colourReply("كاين 12 لون، منها الأبيض والبني. حاب تشوف الصور تاعهم؟", { ...base, actions: list("مربعات لاصقة") })).toBe(
+      `الألوان تاع مربعات لاصقة: ${tilesList}. واش من لون يعجبك؟`
+    );
     // One colour named is not a list: it stays.
     expect(colourReply("البني مليح بزاف.", { ...base, actions: list("مربعات لاصقة") })).toBe(
       `البني مليح بزاف.\nالألوان تاع مربعات لاصقة: ${tilesList}. واش من لون يعجبك؟`

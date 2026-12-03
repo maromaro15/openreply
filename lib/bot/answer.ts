@@ -23,6 +23,19 @@ export function correctedOutput(data: unknown, input: Pick<PromptInput, "voice">
   return typeof output.reply === "string" ? { ...output, reply: applyCorrections(output.reply, corrections) } : data;
 }
 
+/**
+ * An empty reply next to pictures or the colours' list it asked for: a short word instead, so the
+ * pictures go out rather than a person being called (production, 2026-12-03:
+ * «إيه» to «نبعثلك التصاور؟», and the model wrote nothing).
+ */
+export function withPictureWord(data: unknown, french: boolean): unknown {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return data;
+  const output = data as Record<string, unknown>;
+  const pictures = Array.isArray(output.actions) && output.actions.some((action) => ["list_colours", "send_colours", "compare"].includes((action as { type?: unknown } | null)?.type as string));
+  if (output.handoff === true || !pictures || (typeof output.reply === "string" && output.reply.trim())) return data;
+  return { ...output, reply: french ? "Voilà." : "تفضل." };
+}
+
 export interface BotAnswer {
   decision: BotDecision;
   /** What the model read of the customer, even when it handed off. */
@@ -206,7 +219,7 @@ export async function answerCustomer(
   const started = Date.now();
   try {
     const first = await generateChat(generate, options);
-    const data = correctedOutput(first.data, input);
+    const data = withPictureWord(correctedOutput(first.data, input), calculator?.french ?? false);
     // Which of the post's models, before any price or total of one of them.
     const chose = calculator ? postChoice(data, calculator, sources) : null;
     if (chose) {

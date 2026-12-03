@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { answerCustomer, rewriteRequest } from "../../lib/bot/answer";
+import { answerCustomer, rewriteRequest, withPictureWord } from "../../lib/bot/answer";
 import { GeminiError } from "../../lib/ai/gemini";
 import { readCustomer } from "../../lib/bot/classify";
 import { GUARD_REASONS } from "../../lib/bot/guard";
@@ -249,5 +249,25 @@ describe("when an order is ready for a person", () => {
     expect(isOrderReady(settings("ANSWER_ONLY", ["WILAYA"]), "READY_TO_BUY", null)).toBe(true);
     expect(isOrderReady(settings("ANSWER_ONLY", ["WILAYA"]), "HESITANT", complete)).toBe(false);
     expect(isOrderReady(settings("SELL", []), "READY_TO_BUY", null)).toBe(true);
+  });
+});
+
+describe("an empty reply next to pictures", () => {
+  const pictures = [{ type: "send_colours", product: "كورنيار", colours: [] }];
+  it("gets a short word, so the pictures go out instead of a person being called", () => {
+    expect(withPictureWord({ handoff: false, reply: "", actions: pictures }, false)).toMatchObject({ reply: "تفضل.", actions: pictures });
+    expect(withPictureWord({ handoff: false, reply: "  ", actions: [{ type: "compare", products: ["A", "B"] }] }, true)).toMatchObject({ reply: "Voilà." });
+  });
+  it("the colours' list too: the code writes it after the word", () => {
+    expect(withPictureWord({ handoff: false, reply: "", actions: [{ type: "list_colours", product: "كورنيار" }] }, false)).toMatchObject({ reply: "تفضل." });
+  });
+  it("stays as it is otherwise: words already, no pictures, or a handoff", () => {
+    for (const output of [
+      { handoff: false, reply: "مليح.", actions: pictures },
+      { handoff: false, reply: "", actions: [] },
+      { handoff: true, reply: "", actions: pictures },
+    ]) {
+      expect(withPictureWord(output, false)).toBe(output);
+    }
   });
 });

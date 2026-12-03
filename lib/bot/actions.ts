@@ -481,9 +481,10 @@ function withoutColourNames(text: string, variants: Variant[]): string {
   return (text.match(/[^.!?؟\n]+[.!?؟]*\s*/g) ?? []).filter((sentence) => !names2(sentence)).join("").trim();
 }
 
-/** The text without its questions that offer pictures («نبعثلك التصاور؟»). */
+/** The text without its questions that offer pictures («نبعثلك التصاور؟», «حاب تشوف الصور؟»): the code offers them, or not. */
 function withoutOffer(text: string): string {
-  return (text.match(/[^.!?؟\n]+[.!?؟]*\s*/g) ?? []).filter((sentence) => !(/[?؟]\s*$/.test(sentence) && PRESENTS.test(sentence))).join("").trim();
+  const offers = (sentence: string) => /[?؟]\s*$/.test(sentence) && (PRESENTS.test(sentence) || /صور|صورة|تصاور|تصويرة|photo|image/i.test(sentence));
+  return (text.match(/[^.!?؟\n]+[.!?؟]*\s*/g) ?? []).filter((sentence) => !offers(sentence)).join("").trim();
 }
 
 /** The text without its «which colour?» sentences: "" when that was all of it. */
