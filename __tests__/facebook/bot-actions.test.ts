@@ -6,8 +6,24 @@ import {
   planActions,
   promisesPictures,
   replyWithoutPictures,
+  withoutColourQuestion,
   type ActionProduct,
 } from "../../lib/bot/actions";
+
+describe("the reply before the colours' pictures", () => {
+  it("drops its own «which colour?»: the code asks it after the pictures", () => {
+    expect(withoutColourQuestion("كاين CP1، CP2، CP4، CP5 و اسود. واشنهي لا كولور اللي حبيت؟")).toBe("كاين CP1، CP2، CP4، CP5 و اسود.");
+    expect(withoutColourQuestion("عندنا الرمادي والبيج، واش من لون عجبك؟ والتوصيل متوفر.")).toBe("عندنا الرمادي والبيج. والتوصيل متوفر.");
+    expect(withoutColourQuestion("Gris et beige, quelle couleur vous plaît ?")).toBe("Gris et beige.");
+    expect(withoutColourQuestion("Gris et beige. Quelle couleur vous plaît ?")).toBe("Gris et beige.");
+  });
+
+  it("keeps every other question, and a reply that is only that question", () => {
+    for (const text of ["كاين الرمادي. واش حاب تشوف الألوان؟", "كاين الرمادي. وين راك ساكن؟", "واش من لون عجبك؟", "Gris et beige."]) {
+      expect(withoutColourQuestion(text)).toBe(text);
+    }
+  });
+});
 
 function colours(count: number, prefix = ""): ActionProduct["variants"] {
   return Array.from({ length: count }, (_, i) => ({

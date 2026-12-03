@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { jsonError, requireWorkspace } from "@/lib/agency/http";
-import { planActions, promisesPictures, replyWithoutPictures } from "@/lib/bot/actions";
+import { planActions, promisesPictures, replyWithoutPictures, withoutColourQuestion } from "@/lib/bot/actions";
 import { answerCustomer } from "@/lib/bot/answer";
 import { handoffText, SYSTEM_REASONS, type BotDecision } from "@/lib/bot/classify";
 import { getBotMaxFullCards } from "@/lib/ai/env";
@@ -159,6 +159,10 @@ export async function POST(request: NextRequest) {
         french,
       }),
     };
+  }
+  // As on Messenger: the code asks which colour after their pictures, not the model too.
+  if (decision.kind === "reply" && plans.some((plan) => plan.type === "colours")) {
+    decision = { ...decision, text: withoutColourQuestion(decision.text) };
   }
   const pictures =
     plans.length > 0

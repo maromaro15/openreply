@@ -45,7 +45,7 @@ import { isOrderReady } from "@/lib/bot/persona-store";
 import { photoQuestion, recognitionPromptLine, yesOrNo, type PhotoAnswer, type Recognition } from "@/lib/catalog/recognize";
 import { IMAGE, parseImageAnalysis, recognizedProductIds } from "./image-recognition";
 import { loadActionProducts, PICTURES, publicBaseUrl, sendBotActions, sendChoiceCards, sendProductPicture } from "./bot-actions-send";
-import { planActions, promisesPictures, replyWithoutPictures } from "@/lib/bot/actions";
+import { planActions, promisesPictures, replyWithoutPictures, withoutColourQuestion } from "@/lib/bot/actions";
 import { sizeAndPrice } from "@/lib/bot/measure";
 import { postModels } from "@/lib/catalog/models";
 import { ltrCodes } from "@/lib/catalog/bidi";
@@ -839,11 +839,15 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
   // It speaks of pictures: they must go out, or the code says there are none
   // and writes the colours (no public https address, none with a picture...).
   const cardIds = cards.map((card) => card.id);
-  if (!askedOwner && promisesPictures(reply, answer.actions.length > 0)) {
+  if (!askedOwner && (answer.actions.length > 0 || promisesPictures(reply))) {
     const products = await loadActionProducts(conversation.workspaceId);
-    if (!publicBaseUrl() || planActions(answer.actions, products, cardIds).plans.length === 0) {
+    const plans = publicBaseUrl() ? planActions(answer.actions, products, cardIds).plans : [];
+    if (plans.length === 0 && promisesPictures(reply, answer.actions.length > 0)) {
       reply = replyWithoutPictures(reply, { actions: answer.actions, products, preferred: cardIds, french: writesFrench(history) });
     }
+    // The code asks which colour after their pictures: not the model too.
+    // ponytail: if every picture then fails to send, the customer gets neither question (the colours are written).
+    if (plans.some((plan) => plan.type === "colours")) reply = withoutColourQuestion(reply);
   }
 
   // The model took a few seconds: is the conversation still the bot's?

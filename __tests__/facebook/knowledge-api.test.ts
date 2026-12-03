@@ -299,6 +299,16 @@ describe("/api/bot/test", () => {
       question: "واش من لون عجبك؟ اضغط «نحب هذا» تحت الصورة تاعو، ولا قولي الكود.",
     });
 
+    // That question once: the model's own «which colour?» goes (production, 2026-12-03).
+    ai.generateJson.mockResolvedValue({
+      data: {
+        customer_state: "INTERESTED", handoff: false, category: "NONE", reason: "", order: {}, reply: "كاين الرمادي. واشنهي لا كولور اللي حبيت؟",
+        actions: [{ type: "send_colours", product: "WP-12", colours: [] }],
+      },
+      result: { text: "", finishReason: "STOP", usage: null },
+    });
+    expect((await (await ask({ message: "وريني الألوان" })).json()).data.decision.text).toBe("كاين الرمادي.");
+
     // Nothing to show with a handoff, even when the model asked for pictures.
     ai.generateJson.mockResolvedValue({
       data: { handoff: true, category: "COMPLAINT", reason: "colis cassé", reply: "", actions: [{ type: "send_colours", product: "WP-12", colours: [] }] },

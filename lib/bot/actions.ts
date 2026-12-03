@@ -459,6 +459,25 @@ export function promisesPictures(text: string, asked = false): boolean {
   return text.split(/[.!?؟\n]+/).some((sentence) => PRESENTS.test(sentence) && (asked || PICTURED.test(sentence)));
 }
 
+const COLOUR = /لون|ألوان|الوان|كولور|couleur|colou?r/i;
+const WHICH = /واش ?من|واشنهي|اشمن|أنهي|انهي|أينا|اينا|عجب|حب|تختار|quel|lequel|laquelle|préf|pref|pla[iî]t|aime|which|choisi/i;
+
+/**
+ * The reply without its own «which colour?» question: the code asks it after
+ * the colours' pictures (colourQuestion), so the customer reads it once (the
+ * owner, 2026-12-03). A reply that is only that question stays as it is.
+ */
+export function withoutColourQuestion(text: string): string {
+  const drop = (sentence: string) => {
+    if (!/[?؟]\s*$/.test(sentence) || !COLOUR.test(sentence) || !WHICH.test(sentence)) return sentence;
+    // «الرمادي والبيج، واش من لون عجبك؟»: the colours stay, the question goes.
+    const cut = Math.max(sentence.lastIndexOf("،"), sentence.lastIndexOf(","));
+    return cut > 0 && WHICH.test(sentence.slice(cut)) ? `${sentence.slice(0, cut).trimEnd()}. ` : "";
+  };
+  const kept = (text.match(/[^.!?؟\n]+[.!?؟]*\s*/g) ?? []).map(drop).join("").trim();
+  return kept || text;
+}
+
 /**
  * The reply, unless it says pictures are here while none goes out: then the
  * code's own words, with the product's colours in writing (the owner,
