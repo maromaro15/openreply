@@ -18,6 +18,7 @@ const db = vi.hoisted(() => ({
   facebookMessage: { create: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
   facebookPage: { update: vi.fn() },
   facebookCampaign: { findFirst: vi.fn() },
+  product: { findMany: vi.fn() },
   user: { findMany: vi.fn() },
   workspaceMember: { findUnique: vi.fn() },
   $transaction: vi.fn(),
@@ -41,6 +42,7 @@ import { GET as threadRoute, PATCH as patchRoute } from "../../app/api/facebook/
 import { POST as replyRoute } from "../../app/api/facebook/conversations/[id]/messages/route";
 import { FacebookApiError } from "../../lib/facebook/graph";
 import { resolveInboxLink } from "../../lib/facebook/inbox-link";
+import { sentCards } from "../../lib/facebook/inbox";
 
 const NOW = new Date("2026-11-25T12:00:00Z");
 const BASE = "http://localhost:3000/api/facebook/conversations";
@@ -223,9 +225,66 @@ describe("GET /api/facebook/conversations/[id]", () => {
     });
   });
 
+  it("shows the bot's picture cards as the customer saw them, each with its code, name and picture", async () => {
+    db.facebookConversation.findFirst.mockResolvedValue({
+      ...row(),
+      messages: [
+        { id: "m3", direction: "OUTBOUND", author: "BOT", origin: "OPENREPLY", text: "CP1 رمادي و اخضر · CP2 رمادي مع ازرق", attachmentType: "template", sentAt: new Date("2026-11-25T11:31:00Z"), sentByUserId: null },
+        { id: "m2", direction: "OUTBOUND", author: "BOT", origin: "OPENREPLY", text: "إيه كاين", attachmentType: null, sentAt: new Date("2026-11-25T11:30:00Z"), sentByUserId: null },
+      ],
+      events: [],
+    });
+    db.product.findMany.mockResolvedValue([
+      {
+        name: "كورنيار بلاستيك", code: "CP", mainImage: { publicId: "M".repeat(32) },
+        variants: [
+          { code: "CP1", name: "رمادي و اخضر", image: { publicId: "A".repeat(32) } },
+          { code: "CP2", name: "رمادي مع ازرق", image: null },
+        ],
+      },
+    ]);
+    const body = await (await threadRoute(request(`${BASE}/conv_1`), params("conv_1"))).json();
+    expect(db.product.findMany.mock.calls[0][0].where).toEqual({ workspaceId: "ws_a" });
+    expect(body.data.messages.map((message: { cards: unknown }) => message.cards)).toEqual([
+      null,
+      [
+        { title: "CP1 رمادي و اخضر", subtitle: "كورنيار بلاستيك", imagePath: `/api/public/media/${"A".repeat(32)}` },
+        { title: "CP2 رمادي مع ازرق", subtitle: "كورنيار بلاستيك", imagePath: null },
+      ],
+    ]);
+  });
+
+  it("reads no catalog for a thread without picture cards", async () => {
+    db.facebookConversation.findFirst.mockResolvedValue({ ...row(), messages: [], events: [] });
+    await threadRoute(request(`${BASE}/conv_1`), params("conv_1"));
+    expect(db.product.findMany).not.toHaveBeenCalled();
+  });
+
   it("answers 404 for a conversation of another brand", async () => {
     db.facebookConversation.findFirst.mockResolvedValue(null);
     expect((await threadRoute(request(`${BASE}/conv_b`), params("conv_b"))).status).toBe(404);
+  });
+});
+
+describe("the cards of a carousel the bot sent", () => {
+  const colour = (code: string, name: string | null, image: string | null) => ({ code, name, imagePath: image });
+  const wall = { name: "بديل ورق الجدران", code: "ND-01", imagePath: "/m/nd01", variants: [colour("24", "رمادي", null), colour("64", "بني", null)] };
+  const copy = { ...wall, code: null, imagePath: "/m/copy", variants: [colour("24", "رمادي", "/m/24"), colour("64", "بني", "/m/64")] };
+
+  it("a colour by «code name», from the copy that has its picture; a product by its name or code", () => {
+    expect(sentCards("24 رمادي · 64  بني", [wall, copy])).toEqual([
+      { title: "24 رمادي", subtitle: "بديل ورق الجدران", imagePath: "/m/24" },
+      { title: "64 بني", subtitle: "بديل ورق الجدران", imagePath: "/m/64" },
+    ]);
+    expect(sentCards("بديل ورق الجدران · ND-01", [wall])).toEqual([
+      { title: "بديل ورق الجدران", subtitle: null, imagePath: "/m/nd01" },
+      { title: "ND-01", subtitle: null, imagePath: "/m/nd01" },
+    ]);
+  });
+
+  it("a title nothing fits keeps its words, without a picture", () => {
+    expect(sentCards("99 أخضر", [wall])).toEqual([{ title: "99 أخضر", subtitle: null, imagePath: null }]);
+    expect(sentCards(null, [wall])).toEqual([]);
   });
 });
 

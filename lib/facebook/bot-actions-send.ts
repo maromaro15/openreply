@@ -22,7 +22,8 @@ import { buildGenericTemplates, buildImageAttachment, sendTemplateMessage, type 
 
 type Conversation = FacebookConversation & { page: FacebookPage };
 
-export const LIKE_BUTTON = "نحب هذا";
+import { LIKE_BUTTON } from "@/lib/bot/labels";
+export { LIKE_BUTTON };
 export const DETAILS_BUTTON = "التفاصيل";
 /** How a sent set of cards is stored: the inbox and the model's history read it. */
 export const PICTURES = "template";

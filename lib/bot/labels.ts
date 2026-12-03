@@ -7,6 +7,9 @@ import type { FbStaticKey } from "@/lib/facebook/i18n";
 import type { OrderFieldValue } from "./order";
 import type { CustomerStateValue } from "./persona";
 
+/** The button under each picture card the bot sends on Messenger (lib/facebook/bot-actions-send.ts). */
+export const LIKE_BUTTON = "نحب هذا";
+
 /** NEUTRAL has no badge: nothing to point out. */
 export const CUSTOMER_STATE_LABELS: Record<CustomerStateValue, FbStaticKey | null> = {
   NEUTRAL: null,

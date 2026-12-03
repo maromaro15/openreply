@@ -6,6 +6,7 @@
  * alert goes out; the conversation lives in this box only.
  */
 import { useEffect, useState } from "react";
+import PictureCards from "@/components/facebook/picture-cards";
 import type { HandoffCategory } from "@/app/generated/prisma/client";
 import { CUSTOMER_STATE_BADGE, CUSTOMER_STATE_LABELS, ORDER_LINE_LABELS } from "@/lib/bot/labels";
 import type { OrderFieldValue } from "@/lib/bot/order";
@@ -72,21 +73,11 @@ function PicturesNote({ pictures }: { pictures: Pictures }) {
   return (
     <div className="flex w-full max-w-[80%] flex-col items-end space-y-2">
       {pictures.sets.map((set, index) => (
-        <div key={index} className="space-y-1">
+        <div key={index} className="w-full min-w-0 space-y-1">
           <p className="text-[11px] text-muted">
             {set.type === "compare" ? t("Then a comparison, {count} cards:", { count: set.cards.length }) : t("Then the colours, {count} pictures:", { count: set.cards.length })}
           </p>
-          <ul className="flex gap-2 overflow-x-auto pb-1">
-            {set.cards.map((card, position) => (
-              <li key={position} className="w-40 shrink-0 overflow-hidden rounded-lg border border-border bg-surface">
-                {/* eslint-disable-next-line @next/next/no-img-element -- a product picture served by this app */}
-                <img src={card.imagePath} alt="" loading="lazy" className="block aspect-square w-full object-cover" />
-                <p dir="auto" className="truncate px-1.5 pt-1 text-[11px] font-medium text-foreground">{card.title}</p>
-                {card.subtitle && <p dir="auto" className="truncate px-1.5 text-[10px] text-muted">{card.subtitle}</p>}
-                <p dir="auto" className="mt-1 border-t border-border px-1.5 py-0.5 text-center text-[10px] text-foreground">{pictures.button}</p>
-              </li>
-            ))}
-          </ul>
+          <PictureCards cards={set.cards} button={pictures.button} />
         </div>
       ))}
       {pictures.question && (

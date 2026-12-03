@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState } from "react";
 import BackArrow from "@/components/back-arrow";
 import PhotoLightbox from "@/components/facebook/catalog-review-lightbox";
+import PictureCards from "@/components/facebook/picture-cards";
 import VoiceFromMessage from "@/components/facebook/voice-from-message";
 import Link from "next/link";
 import type { HandoffCategory } from "@/app/generated/prisma/client";
@@ -23,7 +24,7 @@ import type {
 } from "@/lib/facebook/inbox";
 import { HUMAN_REPLY_ERRORS, isHumanReplyError } from "@/lib/facebook/reply-errors";
 import { HANDOFF_CATEGORIES, HANDOFF_CATEGORY_BADGE } from "@/lib/handoff/categories";
-import { CUSTOMER_STATE_BADGE, CUSTOMER_STATE_LABELS, ORDER_LINE_LABELS } from "@/lib/bot/labels";
+import { CUSTOMER_STATE_BADGE, CUSTOMER_STATE_LABELS, LIKE_BUTTON, ORDER_LINE_LABELS } from "@/lib/bot/labels";
 import type { CustomerStateValue } from "@/lib/bot/persona";
 import { useI18n } from "@/lib/i18n/provider";
 import { notifyUnreadChanged } from "@/lib/facebook/unread";
@@ -157,17 +158,25 @@ function MessageBubble({ message, fb, locale, now }: { message: ThreadMessage; f
   const [unplayable, setUnplayable] = useState(false);
   const [zoomed, setZoomed] = useState(false);
   const media = unplayable ? null : message.mediaPath;
+  // The bot's picture cards: shown as the customer saw them, outside a bubble, like Messenger.
+  const cards = message.cards?.length ? message.cards : null;
+  const light = !outbound || message.origin === "EXTERNAL" || cards !== null;
   return (
     <div className={`flex ${outbound ? "justify-end" : "justify-start"}`}>
       <div
-        className={`max-w-[80%] rounded-lg px-3 py-2 text-sm ${
-          outbound
-            ? message.origin === "EXTERNAL"
-              ? "border border-border bg-surface-hover text-foreground"
-              : "bg-foreground text-white"
-            : "border border-border bg-surface text-foreground"
+        className={`text-sm ${
+          cards
+            ? "min-w-0 max-w-[85%] rounded-lg"
+            : `max-w-[80%] rounded-lg px-3 py-2 ${
+                outbound
+                  ? message.origin === "EXTERNAL"
+                    ? "border border-border bg-surface-hover text-foreground"
+                    : "bg-foreground text-white"
+                  : "border border-border bg-surface text-foreground"
+              }`
         } ${problem ? "ring-2 ring-error/60" : ""}`}
       >
+        {cards && <PictureCards cards={cards} button={LIKE_BUTTON} />}
         {media && message.attachmentType === "image" && (
           <>
             <button type="button" onClick={() => setZoomed(true)} aria-label={t("Enlarge the photo")} className="block cursor-zoom-in">
@@ -187,7 +196,7 @@ function MessageBubble({ message, fb, locale, now }: { message: ThreadMessage; f
         {media && message.attachmentType === "audio" && (
           <audio controls preload="none" src={media} onError={() => setUnplayable(true)} aria-label={t("Voice message")} className="w-64 max-w-full" />
         )}
-        {attachment && !media && (
+        {attachment && !media && !cards && (
           <p className="flex flex-wrap items-center gap-1.5">
             <span aria-hidden="true">{attachment.mark}</span>
             <span>{t(attachment.label)}</span>
@@ -240,18 +249,14 @@ function MessageBubble({ message, fb, locale, now }: { message: ThreadMessage; f
         {message.photo?.status === "FAILED" && message.photo.error && (
           <p className="mt-0.5 break-words text-[10px] opacity-70">{translateReason(t, message.photo.error)}</p>
         )}
-        {message.text && <p className="whitespace-pre-wrap break-words">{message.text}</p>}
-        <p
-          className={`mt-1 flex flex-wrap gap-x-2 text-[10px] ${
-            outbound && message.origin !== "EXTERNAL" ? "text-white/75" : "text-zinc-500"
-          }`}
-        >
+        {message.text && !cards && <p className="whitespace-pre-wrap break-words">{message.text}</p>}
+        <p className={`mt-1 flex flex-wrap gap-x-2 text-[10px] ${light ? "text-zinc-500" : "text-white/75"}`}>
           {author && <span>{author}</span>}
           <span>{formatTime(message.sentAt, locale, now)}</span>
           {status && <span className="font-semibold">{status}</span>}
         </p>
         {problem && message.error && (
-          <p className={`mt-1 text-[11px] ${outbound && message.origin !== "EXTERNAL" ? "text-white/90" : "text-error"}`}>
+          <p className={`mt-1 text-[11px] ${light ? "text-error" : "text-white/90"}`}>
             {message.error}
           </p>
         )}
@@ -270,9 +275,9 @@ function isPersonReply(message: ThreadMessage): boolean {
   );
 }
 
-/** A bot reply with words in it: one the team can correct. */
+/** A bot reply with words in it: one the team can correct. Its picture cards are not words. */
 function isBotReply(message: ThreadMessage): boolean {
-  return message.direction === "OUTBOUND" && message.author === "BOT" && Boolean(message.text?.trim());
+  return message.direction === "OUTBOUND" && message.author === "BOT" && message.cards === null && Boolean(message.text?.trim());
 }
 
 const LEARN_QUESTION_MAX = 200;

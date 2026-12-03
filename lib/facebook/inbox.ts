@@ -20,6 +20,8 @@ import {
 import { prisma } from "@/lib/db/client";
 import { HANDOFF_CATEGORIES } from "@/lib/handoff/categories";
 import { DEFAULT_ORDER_FIELDS, orderSummary, parseOrderDraft, type OrderFieldValue } from "@/lib/bot/order";
+import { publicImagePath } from "@/lib/catalog/images";
+import { PICTURES } from "./bot-actions-send";
 import { IMAGE, parseImageAnalysis } from "./image-recognition";
 import { mediaPath } from "./media";
 import { humanReplyPolicy, standardWindowEndsAt } from "./window";
@@ -247,9 +249,67 @@ function photoView(message: FacebookMessage) {
   return { status: "DONE" as const, kind, names, error: null };
 }
 
-export function serializeMessage(message: FacebookMessage, people: Map<string, Person> = new Map()) {
+/** A picture card the bot sent, as the customer saw it. */
+export type SentCard = { title: string; subtitle: string | null; imagePath: string | null };
+type PictureProduct = { name: string; code: string | null; imagePath: string | null; variants: { code: string; name: string | null; imagePath: string | null }[] };
+
+const plain = (text: string | null | undefined) => (text ?? "").replace(/\s+/g, " ").trim();
+
+/**
+ * The cards of a carousel the bot sent, from the titles stored for it (" · "
+ * between them, lib/facebook/bot-actions-send.ts) and today's catalog: a
+ * colour is "<code> <name>", its product the subtitle; a product is its name.
+ * Copies of a product fit the same title: the one with a picture. A title
+ * nothing fits keeps its words, without a picture.
+ */
+export function sentCards(text: string | null, products: PictureProduct[]): SentCard[] {
+  return plain(text)
+    .split(" · ")
+    .filter(Boolean)
+    .map((title) => {
+      const fits = [
+        ...products.flatMap((product) =>
+          product.variants
+            .filter((variant) => plain(variant.name ? `${variant.code} ${variant.name}` : variant.code) === title)
+            .map((variant) => ({ title, subtitle: product.name, imagePath: variant.imagePath }))
+        ),
+        ...products
+          .filter((product) => plain(product.name) === title || plain(product.code) === title)
+          .map((product) => ({ title, subtitle: null, imagePath: product.imagePath })),
+      ];
+      return fits.find((card) => card.imagePath) ?? fits[0] ?? { title, subtitle: null, imagePath: null };
+    });
+}
+
+/** The brand's products and colours with their pictures, to show the cards the bot sent. */
+async function loadPictureProducts(workspaceId: string): Promise<PictureProduct[]> {
+  const products = await prisma.product.findMany({
+    where: { workspaceId },
+    take: 2000,
+    select: {
+      name: true,
+      code: true,
+      mainImage: { select: { publicId: true } },
+      variants: { select: { code: true, name: true, image: { select: { publicId: true } } } },
+    },
+  });
+  return products.map((product) => ({
+    name: product.name,
+    code: product.code,
+    imagePath: product.mainImage ? publicImagePath(product.mainImage.publicId) : null,
+    variants: product.variants.map((variant) => ({
+      code: variant.code,
+      name: variant.name,
+      imagePath: variant.image ? publicImagePath(variant.image.publicId) : null,
+    })),
+  }));
+}
+
+export function serializeMessage(message: FacebookMessage, people: Map<string, Person> = new Map(), products: PictureProduct[] = []) {
   return {
     photo: photoView(message),
+    /** The bot's picture cards, shown as the customer saw them. */
+    cards: message.attachmentType === PICTURES ? sentCards(message.text, products) : null,
     id: message.id,
     direction: message.direction,
     author: message.author,
@@ -299,7 +359,7 @@ export async function getConversationThread(workspaceId: string, conversationId:
   for (const message of conversation.messages) if (message.sentByUserId) userIds.add(message.sentByUserId);
   for (const event of conversation.events) if (event.actorUserId) userIds.add(event.actorUserId);
   const draft = parseOrderDraft(conversation.orderDraft);
-  const [users, campaign, settings] = await Promise.all([
+  const [users, campaign, settings, products] = await Promise.all([
     userIds.size
       ? prisma.user.findMany({ where: { id: { in: [...userIds] } }, select: { id: true, name: true, email: true } })
       : Promise.resolve([] as Person[]),
@@ -310,6 +370,7 @@ export async function getConversationThread(workspaceId: string, conversationId:
         })
       : Promise.resolve(null),
     draft ? prisma.botSettings.findUnique({ where: { workspaceId }, select: { orderFields: true } }) : Promise.resolve(null),
+    conversation.messages.some((message) => message.attachmentType === PICTURES) ? loadPictureProducts(workspaceId) : Promise.resolve([]),
   ]);
   const orderFields: OrderFieldValue[] = settings?.orderFields ?? [...DEFAULT_ORDER_FIELDS];
   const people = new Map(users.map((user) => [user.id, user]));
@@ -331,7 +392,7 @@ export async function getConversationThread(workspaceId: string, conversationId:
         ? { canReply: true as const, humanAgentTag: policy.humanAgentTag, endsAt: policy.endsAt.toISOString() }
         : { canReply: false as const, reason: policy.reason, endsAt: policy.endsAt?.toISOString() ?? null },
     },
-    messages: [...conversation.messages].reverse().map((message) => serializeMessage(message, people)),
+    messages: [...conversation.messages].reverse().map((message) => serializeMessage(message, people, products)),
     events: [...conversation.events].reverse().map((event) => serializeEvent(event, people)),
   };
 }
