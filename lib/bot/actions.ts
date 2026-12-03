@@ -474,6 +474,13 @@ export function withoutColourQuestion(text: string): string {
   return dropColourQuestion(text) || text;
 }
 
+/** The text without its sentences that name two colours or more: the code writes them all (production, 2026-12-03). */
+function withoutColourNames(text: string, variants: Variant[]): string {
+  const names = [...new Set(variants.map((variant) => foldName(oneLine(variant.name))).filter((name) => name.length >= 3))];
+  const names2 = (sentence: string) => names.filter((name) => foldName(sentence).includes(name)).length >= 2;
+  return (text.match(/[^.!?؟\n]+[.!?؟]*\s*/g) ?? []).filter((sentence) => !names2(sentence)).join("").trim();
+}
+
 /** The text without its questions that offer pictures («نبعثلك التصاور؟»). */
 function withoutOffer(text: string): string {
   return (text.match(/[^.!?؟\n]+[.!?؟]*\s*/g) ?? []).filter((sentence) => !(/[?؟]\s*$/.test(sentence) && PRESENTS.test(sentence))).join("").trim();
@@ -590,6 +597,7 @@ export function colourReply(
   const say = (ar: string, fr: string) => (french ? fr : ar);
   const lines: string[] = [];
   let asks = false;
+  const written: Variant[] = [];
   const done = new Set<string>();
   for (const { type, product, colours } of targets) {
     const all = variantsOf(product);
@@ -604,6 +612,7 @@ export function colourReply(
           (offer ? say("نبعثلك التصاور؟", "Je vous envoie les photos ?") : say("واش من لون يعجبك؟", "Laquelle vous plaît ?"))
       );
       asks = true;
+      written.push(...all);
       continue;
     }
     const wanted = colours.length
@@ -624,9 +633,10 @@ export function colourReply(
         say(`الألوان تاع ${name}: ${colourList(wanted, false)}. واش من لون يعجبك؟`, `Les couleurs de ${name} : ${colourList(wanted, true)}. Laquelle vous plaît ?`)
     );
     asks = true;
+    written.push(...wanted);
   }
   // The code offers the pictures and asks which colour: not the model too.
-  const base = asks ? dropColourQuestion(lists ? withoutOffer(reply) : reply) : pictured ? withoutColourQuestion(reply) : reply;
+  const base = asks ? dropColourQuestion(withoutColourNames(lists ? withoutOffer(reply) : reply, written)) : pictured ? withoutColourQuestion(reply) : reply;
   return [base, ...lines].filter(Boolean).join("\n");
 }
 

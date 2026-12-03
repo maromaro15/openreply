@@ -567,6 +567,17 @@ describe("the colours the customer asks about: all of them, by code and name", (
     expect(colourReply("كاين 12 لون في المربعات اللاصقة، واش من كولور حبيت؟", { ...base, actions: list("مربعات لاصقة") })).toBe(
       `كاين 12 لون في المربعات اللاصقة.\nالألوان تاع مربعات لاصقة: ${tilesList}. واش من لون يعجبك؟`
     );
+    // The model's own list, a few names or all of them: the code's list alone (production, 2026-12-03).
+    expect(colourReply("إيه كاين، 1 بني، 2 أبيض، 4 بني، 8 رمادي، 12 اسود. واش من لون حبيت؟", { ...base, actions: list("مربعات لاصقة") })).toBe(
+      `الألوان تاع مربعات لاصقة: ${tilesList}. واش من لون يعجبك؟`
+    );
+    expect(colourReply("كاين بني، أبيض، رمادي، وردي واسود.", { ...base, actions: send("مربعات لاصقة") })).toBe(
+      `ما عنديش تصاور الألوان درك. الألوان تاع مربعات لاصقة: ${tilesList}. واش من لون يعجبك؟`
+    );
+    // One colour named is not a list: it stays.
+    expect(colourReply("البني مليح بزاف.", { ...base, actions: list("مربعات لاصقة") })).toBe(
+      `البني مليح بزاف.\nالألوان تاع مربعات لاصقة: ${tilesList}. واش من لون يعجبك؟`
+    );
     // Only the question: the list alone.
     expect(colourReply("واش من لون حبيت؟", { ...base, actions: list("ND-02") })).toBe(`الألوان تاع مربعات لاصقة: ${tilesList}. واش من لون يعجبك؟`);
   });
