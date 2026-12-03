@@ -24,13 +24,13 @@ export const ACTIONS_RESPONSE_SCHEMA: Record<string, unknown> = {
     properties: {
       type: {
         type: "STRING",
-        enum: ["send_colours", "compare"],
+        enum: ["list_colours", "send_colours", "compare"],
         description:
-          "send_colours: pictures of colours of one product; compare: one carousel card per product, for a customer hesitating between products",
+          "list_colours: the system writes every colour of one product, then offers its pictures; send_colours: pictures of colours of one product; compare: one carousel card per product, for a customer hesitating between products",
       },
       product: {
         type: "STRING",
-        description: "send_colours: the product's name or code exactly as in the PRODUCT CATALOG; empty for compare",
+        description: "list_colours and send_colours: the product's name or code exactly as in the PRODUCT CATALOG; empty for compare",
       },
       colours: {
         type: "ARRAY",
@@ -349,6 +349,9 @@ export function planActions(
       continue;
     }
 
+    // Words, not pictures: colourReply writes them.
+    if (action.type === "list_colours") continue;
+
     if (action.type === "send_colours") {
       const asked = stringList(action.colours);
       const found = findProduct(catalog, action.product, preferred);
@@ -468,14 +471,23 @@ const WHICH = /واش ?من|واشنهي|اشمن|أنهي|انهي|أينا|ا�
  * owner, 2026-12-03). A reply that is only that question stays as it is.
  */
 export function withoutColourQuestion(text: string): string {
+  return dropColourQuestion(text) || text;
+}
+
+/** The text without its questions that offer pictures («نبعثلك التصاور؟»). */
+function withoutOffer(text: string): string {
+  return (text.match(/[^.!?؟\n]+[.!?؟]*\s*/g) ?? []).filter((sentence) => !(/[?؟]\s*$/.test(sentence) && PRESENTS.test(sentence))).join("").trim();
+}
+
+/** The text without its «which colour?» sentences: "" when that was all of it. */
+function dropColourQuestion(text: string): string {
   const drop = (sentence: string) => {
     if (!/[?؟]\s*$/.test(sentence) || !COLOUR.test(sentence) || !WHICH.test(sentence)) return sentence;
     // «الرمادي والبيج، واش من لون عجبك؟»: the colours stay, the question goes.
     const cut = Math.max(sentence.lastIndexOf("،"), sentence.lastIndexOf(","));
     return cut > 0 && WHICH.test(sentence.slice(cut)) ? `${sentence.slice(0, cut).trimEnd()}. ` : "";
   };
-  const kept = (text.match(/[^.!?؟\n]+[.!?؟]*\s*/g) ?? []).map(drop).join("").trim();
-  return kept || text;
+  return (text.match(/[^.!?؟\n]+[.!?؟]*\s*/g) ?? []).map(drop).join("").trim();
 }
 
 /**
@@ -492,27 +504,138 @@ export function replyWithoutPictures(
   const asked = stringList(actions).map(asAction).find((action) => action?.type === "send_colours");
   const found = asked ? findProduct(indexCatalog(products), asked.product, preferred) : null;
   const product = found && "item" in found ? found.item : products.find((candidate) => candidate.id === preferred[0]);
-  const names = new Set<string>();
-  const colours = (product?.variants ?? []).flatMap((variant) => {
-    const name = oneLine(variant.name) || oneLine(variant.code);
-    const code = oneLine(variant.code);
-    if (!name || names.has(foldName(name))) return [];
-    names.add(foldName(name));
-    return [code && foldName(code) !== foldName(name) ? `${code} (${name})` : name];
-  });
+  const colours = product ? colourList(variantsOf(product), french) : "";
   if (french) {
     const none = "Je n'ai pas de photos à vous envoyer pour le moment.";
-    return product && colours.length ? `${none} Les couleurs de ${oneLine(product.name)} : ${colours.join(", ")}. Laquelle vous plaît ?` : none;
+    return product && colours ? `${none} Les couleurs de ${oneLine(product.name)} : ${colours}. Laquelle vous plaît ?` : none;
   }
   const none = "سمحلي، ما عنديش الصور نبعثهملك درك.";
-  return product && colours.length ? `${none} الألوان اللي كاينين في ${oneLine(product.name)}: ${colours.join("، ")}. واش من لون يعجبك؟` : none;
+  return product && colours ? `${none} الألوان اللي كاينين في ${oneLine(product.name)}: ${colours}. واش من لون يعجبك؟` : none;
+}
+
+// ─── Every colour in writing ────────────────────────────────────────────────
+
+function variantsOf(product: ActionProduct): Variant[] {
+  return stringList(product.variants).filter(
+    (variant): variant is Variant => Boolean(variant) && typeof (variant as Variant).code === "string" && oneLine((variant as Variant).code) !== ""
+  );
+}
+
+/** "1 بني، 2 أبيض، أبيض، …": every colour, its code then its name (once when they are the same word). */
+function colourList(variants: Variant[], french: boolean): string {
+  return variants
+    .map((variant) => {
+      const code = oneLine(variant.code);
+      const name = oneLine(variant.name);
+      return name && foldName(name) !== foldName(code) ? `${code} ${name}` : code;
+    })
+    .join(french ? ", " : "، ");
+}
+
+/** «كاين 12 لون», «13 couleurs»: a reply that counts the colours. */
+const COUNTS_COLOURS = /\p{N}+\s*(?:لون|ألوان|الوان|كولور|كولورات|couleurs?|colou?rs?)(?!\p{L})/iu;
+
+/** The reply may need the catalog's colours: it asks for some, says pictures are here, or counts colours. */
+export function speaksOfColours(reply: string, actions: unknown): boolean {
+  return stringList(actions).length > 0 || promisesPictures(reply) || COUNTS_COLOURS.test(reply);
+}
+
+/**
+ * The reply as it goes out with the colours the customer asked about (the
+ * owner, 2026-12-03): never a count or a few names without the rest.
+ *
+ * - Says pictures are here while none goes out: replyWithoutPictures.
+ * - list_colours (they asked which colours): every colour with its code and
+ *   name, then «نبعثلك التصاور؟» when one has a picture, else which one.
+ * - send_colours: the pictures go out (planActions); the colours asked that
+ *   have none are written by code and name. None went out: all in writing.
+ * - Counts colours with nothing asked: the list of the product this
+ *   conversation is about.
+ *
+ * The model's own «which colour?» goes when the code asks a question.
+ */
+export function colourReply(
+  reply: string,
+  {
+    actions,
+    products,
+    plans,
+    preferred = [],
+    french,
+    canSend,
+  }: {
+    actions: unknown;
+    products: ActionProduct[];
+    plans: readonly { type: ActionPlan["type"]; productId?: string }[];
+    preferred?: string[];
+    french: boolean;
+    canSend: boolean;
+  }
+): string {
+  const asked = stringList(actions).map(asAction).filter((action): action is Action => action !== null);
+  const lists = asked.some((action) => action.type === "list_colours");
+  if (!lists && plans.length === 0 && promisesPictures(reply, asked.length > 0)) return replyWithoutPictures(reply, { actions, products, preferred, french });
+  const pictured = plans.some((plan) => plan.type === "colours");
+  const catalog = indexCatalog(products);
+  const targets = asked.flatMap((action) => {
+    if (action.type !== "list_colours" && action.type !== "send_colours") return [];
+    const found = findProduct(catalog, action.product, preferred);
+    const colours = stringList(action.colours);
+    const product = "item" in found ? found.item : found.candidates ? mostPictured(found.candidates, colours, preferred) : null;
+    return product ? [{ type: action.type, product, colours }] : [];
+  });
+  const about = products.find((product) => product.id === preferred[0]);
+  if (targets.length === 0 && about && COUNTS_COLOURS.test(reply)) targets.push({ type: "list_colours", product: about, colours: [] });
+
+  const say = (ar: string, fr: string) => (french ? fr : ar);
+  const lines: string[] = [];
+  let asks = false;
+  const done = new Set<string>();
+  for (const { type, product, colours } of targets) {
+    const all = variantsOf(product);
+    if (all.length === 0 || done.has(`${type}\u0000${product.id}`)) continue;
+    done.add(`${type}\u0000${product.id}`);
+    const name = oneLine(product.name);
+    if (type === "list_colours") {
+      const offer = canSend && all.some((variant) => imageOf(variant.imagePath));
+      lines.push(
+        say(`الألوان تاع ${name}: ${colourList(all, false)}.`, `Les couleurs de ${name} : ${colourList(all, true)}.`) +
+          " " +
+          (offer ? say("نبعثلك التصاور؟", "Je vous envoie les photos ?") : say("واش من لون يعجبك؟", "Laquelle vous plaît ?"))
+      );
+      asks = true;
+      continue;
+    }
+    const wanted = colours.length
+      ? colours.flatMap((colour) => {
+          const found = findVariant(product, colour);
+          return "item" in found ? [found.item] : [];
+        })
+      : all;
+    const without = wanted.filter((variant) => !imageOf(variant.imagePath));
+    if (plans.some((plan) => plan.type === "colours" && plan.productId === product.id)) {
+      if (without.length) lines.push(say(`هادو ما عندهمش صورة: ${colourList(without, false)}.`, `Sans photo : ${colourList(without, true)}.`));
+      continue;
+    }
+    if (wanted.length === 0) continue;
+    const none = without.length === wanted.length ? say("ما عنديش تصاور الألوان درك. ", "Je n'ai pas encore les photos des couleurs. ") : "";
+    lines.push(
+      none +
+        say(`الألوان تاع ${name}: ${colourList(wanted, false)}. واش من لون يعجبك؟`, `Les couleurs de ${name} : ${colourList(wanted, true)}. Laquelle vous plaît ?`)
+    );
+    asks = true;
+  }
+  // The code offers the pictures and asks which colour: not the model too.
+  const base = asks ? dropColourQuestion(lists ? withoutOffer(reply) : reply) : pictured ? withoutColourQuestion(reply) : reply;
+  return [base, ...lines].filter(Boolean).join("\n");
 }
 
 // ─── The prompt ─────────────────────────────────────────────────────────────
 
 const ACTIONS_GUIDE = [
   "Next to your reply you may ask the system to send pictures, in the actions list. Leave it empty when no picture is needed, and always when handoff is true.",
-  '- send_colours: when the customer asks about the colours of a product, asks to see them or one colour, or asks for its pictures. Put the product\'s name or code in "product", and the colour codes in "colours", or leave "colours" empty to send all its colours.',
+  '- list_colours: when the customer asks which colours a product has, without asking to see them. Put its name or code in "product". The system writes every colour with its code and name after your reply, then offers the pictures: do not list or count the colours yourself, and do not ask which one they like.',
+  '- send_colours: when the customer asks to see the colours, one colour or the pictures («ابعثلي نشوف», «وريني», «je peux voir ?»), or says yes to the offer of the pictures. Put the product\'s name or code in "product", and the colour codes in "colours", or leave "colours" empty to send all its colours. The system writes the colours that have no picture.',
   "When you send colours, name them in a few words and do not ask which one the customer wants to see or likes: the system sends each colour's picture with its code and name, then asks which one they like.",
   '- compare: when the customer hesitates between a few products. Put their names or codes in "products": at least two, at most ten.',
   "Use only products and colour codes written in the PRODUCT CATALOG, copied as they are written there. Anything else is not sent.",

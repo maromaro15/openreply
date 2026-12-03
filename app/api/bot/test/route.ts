@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { jsonError, requireWorkspace } from "@/lib/agency/http";
-import { planActions, promisesPictures, replyWithoutPictures, withoutColourQuestion } from "@/lib/bot/actions";
+import { colourReply, planActions, speaksOfColours } from "@/lib/bot/actions";
 import { answerCustomer } from "@/lib/bot/answer";
 import { handoffText, SYSTEM_REASONS, type BotDecision } from "@/lib/bot/classify";
 import { getBotMaxFullCards } from "@/lib/ai/env";
@@ -133,7 +133,8 @@ export async function POST(request: NextRequest) {
   // The pictures it would send after its words, checked against the catalog as on Messenger:
   // the ones the model asked for, or the models to choose from, each with its size and price.
   const choices = answer.measured?.kind === "choose" ? answer.measured.productIds : [];
-  const actionProducts = decision.kind === "reply" && (answer.actions.length > 0 || choices.length > 0) ? await loadActionProducts(context.workspaceId) : [];
+  const speaks = decision.kind === "reply" && speaksOfColours(decision.text, answer.actions);
+  const actionProducts = speaks || (decision.kind === "reply" && choices.length > 0) ? await loadActionProducts(context.workspaceId) : [];
   const plans = choices.length
     ? [
         {
@@ -148,21 +149,19 @@ export async function POST(request: NextRequest) {
     : actionProducts.length
       ? planActions(answer.actions, actionProducts, cards.map((card) => card.id)).plans
       : [];
-  // As on Messenger: a reply that speaks of pictures none of which goes out says so, with the colours in writing.
-  if (decision.kind === "reply" && plans.length === 0 && promisesPictures(decision.text, answer.actions.length > 0)) {
+  // As on Messenger: every colour in writing with its code, the pictures, and the code's own questions.
+  if (decision.kind === "reply" && speaks) {
     decision = {
       ...decision,
-      text: replyWithoutPictures(decision.text, {
+      text: colourReply(decision.text, {
         actions: answer.actions,
-        products: actionProducts.length ? actionProducts : await loadActionProducts(context.workspaceId),
+        products: actionProducts,
+        plans,
         preferred: cards.map((card) => card.id),
         french,
+        canSend: true,
       }),
     };
-  }
-  // As on Messenger: the code asks which colour after their pictures, not the model too.
-  if (decision.kind === "reply" && plans.some((plan) => plan.type === "colours")) {
-    decision = { ...decision, text: withoutColourQuestion(decision.text) };
   }
   const pictures =
     plans.length > 0

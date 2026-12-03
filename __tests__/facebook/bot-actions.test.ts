@@ -5,7 +5,9 @@ import {
   actionsPromptSection,
   planActions,
   promisesPictures,
+  colourReply,
   replyWithoutPictures,
+  speaksOfColours,
   withoutColourQuestion,
   type ActionProduct,
 } from "../../lib/bot/actions";
@@ -89,14 +91,14 @@ const sansImage: ActionProduct = {
 const catalog = [lambris, papier, miroir, sansImage];
 
 describe("the actions schema", () => {
-  it("is an array of objects with the two action types, in Gemini's OpenAPI subset", () => {
+  it("is an array of objects with the three action types, in Gemini's OpenAPI subset", () => {
     expect(ACTIONS_RESPONSE_SCHEMA.type).toBe("ARRAY");
     expect(typeof ACTIONS_RESPONSE_SCHEMA.description).toBe("string");
     const items = ACTIONS_RESPONSE_SCHEMA.items as Record<string, unknown>;
     expect(items.type).toBe("OBJECT");
     const properties = items.properties as Record<string, Record<string, unknown>>;
     expect(Object.keys(properties)).toEqual(["type", "product", "colours", "products"]);
-    expect(properties.type).toMatchObject({ type: "STRING", enum: ["send_colours", "compare"] });
+    expect(properties.type).toMatchObject({ type: "STRING", enum: ["list_colours", "send_colours", "compare"] });
     expect(properties.product.type).toBe("STRING");
     expect(properties.colours).toMatchObject({ type: "ARRAY", items: { type: "STRING" } });
     expect(properties.products).toMatchObject({ type: "ARRAY", items: { type: "STRING" } });
@@ -518,17 +520,96 @@ describe("a name several products share, and a reply that speaks of pictures", (
     expect(promisesPictures("الكولورات تاعها هما الرمادي والبيج")).toBe(false);
   });
 
-  it("none goes out: the code says so, with the colours in writing, each once", () => {
+  it("none goes out: the code says so, with every colour in writing, its code then its name", () => {
     const options = { actions: ask, products: copies, preferred: ["p-wall"], french: false };
     expect(replyWithoutPictures("تفضل، هادو هما الصور والألوان اللي متوفرة", options)).toBe(
-      "سمحلي، ما عنديش الصور نبعثهملك درك. الألوان اللي كاينين في بديل ورق الجدران: 88021 (رمادي فاتح مع رمادي)، رمادي فاتح مع أنتراسيت. واش من لون يعجبك؟"
+      "سمحلي، ما عنديش الصور نبعثهملك درك. الألوان اللي كاينين في بديل ورق الجدران: 88021 رمادي فاتح مع رمادي، رمادي فاتح مع أنتراسيت، رمادي فاتح مع رمادي. واش من لون يعجبك؟"
     );
     expect(replyWithoutPictures("Voici les photos.", { ...options, french: true })).toBe(
-      "Je n'ai pas de photos à vous envoyer pour le moment. Les couleurs de بديل ورق الجدران : 88021 (رمادي فاتح مع رمادي), رمادي فاتح مع أنتراسيت. Laquelle vous plaît ?"
+      "Je n'ai pas de photos à vous envoyer pour le moment. Les couleurs de بديل ورق الجدران : 88021 رمادي فاتح مع رمادي, رمادي فاتح مع أنتراسيت, رمادي فاتح مع رمادي. Laquelle vous plaît ?"
     );
     // No product to name: only that there are no pictures.
     expect(replyWithoutPictures("هاهي الصور", { actions: [], products: copies, french: false })).toBe("سمحلي، ما عنديش الصور نبعثهملك درك.");
     // A reply that promises nothing stays as it is.
     expect(replyWithoutPictures("متوفر في الرمادي.", options)).toBe("متوفر في الرمادي.");
+  });
+});
+
+describe("the colours the customer asks about: all of them, by code and name", () => {
+  // Like production «مربعات لاصقة» (2026-12-03): twelve colours, five names, no picture.
+  const names = ["بني", "أبيض", "أبيض", "بني", "أبيض", "بني", "أبيض", "رمادي", "أبيض", "وردي", "أبيض", "اسود"];
+  const tiles: ActionProduct = {
+    ...papier,
+    id: "p-tiles",
+    name: "مربعات لاصقة",
+    code: "ND-02",
+    variants: names.map((name, index) => ({ code: index === 2 ? "أبيض" : String(index + 1), name, available: true, imagePath: null })),
+  };
+  const tilesList = "1 بني، 2 أبيض، أبيض، 4 بني، 5 أبيض، 6 بني، 7 أبيض، 8 رمادي، 9 أبيض، 10 وردي، 11 أبيض، 12 اسود";
+  // Pictures for all but the last colour.
+  const corners: ActionProduct = {
+    ...papier,
+    id: "p-corners",
+    name: "كورنيار",
+    code: "ND-04",
+    variants: [
+      { code: "C1", name: "أبيض", available: true, imagePath: "/uploads/c1.jpg" },
+      { code: "C2", name: "ذهبي", available: true, imagePath: "/uploads/c2.jpg" },
+      { code: "C3", name: "فضي", available: true, imagePath: null },
+    ],
+  };
+  const products = [tiles, corners];
+  const base = { products, plans: [], preferred: ["p-tiles"], french: false, canSend: true };
+  const list = (product: string) => [{ type: "list_colours", product, colours: [] }];
+  const send = (product: string, colours: string[] = []) => [{ type: "send_colours", product, colours }];
+
+  it("asked which colours: every one with its code, and «which one?» when none has a picture", () => {
+    expect(colourReply("كاين 12 لون في المربعات اللاصقة، واش من كولور حبيت؟", { ...base, actions: list("مربعات لاصقة") })).toBe(
+      `كاين 12 لون في المربعات اللاصقة.\nالألوان تاع مربعات لاصقة: ${tilesList}. واش من لون يعجبك؟`
+    );
+    // Only the question: the list alone.
+    expect(colourReply("واش من لون حبيت؟", { ...base, actions: list("ND-02") })).toBe(`الألوان تاع مربعات لاصقة: ${tilesList}. واش من لون يعجبك؟`);
+  });
+
+  it("asked which colours of a product with pictures: the list, then the offer, never the model's own", () => {
+    expect(colourReply("عندنا بزاف ألوان. نبعثلك التصاور؟", { ...base, actions: list("كورنيار") })).toBe(
+      "عندنا بزاف ألوان.\nالألوان تاع كورنيار: C1 أبيض، C2 ذهبي، C3 فضي. نبعثلك التصاور؟"
+    );
+    expect(colourReply("Voici nos couleurs.", { ...base, actions: list("ND-04"), french: true })).toBe(
+      "Voici nos couleurs.\nLes couleurs de كورنيار : C1 أبيض, C2 ذهبي, C3 فضي. Je vous envoie les photos ?"
+    );
+    // No public address for pictures: which one.
+    expect(colourReply("", { ...base, actions: list("كورنيار"), canSend: false })).toBe("الألوان تاع كورنيار: C1 أبيض، C2 ذهبي، C3 فضي. واش من لون يعجبك؟");
+  });
+
+  it("asked to see them: the pictures go out, the ones without a picture in writing", () => {
+    const plans = [{ type: "colours" as const, productId: "p-corners" }];
+    expect(colourReply("تفضل، واش من لون عجبك؟", { ...base, actions: send("كورنيار"), plans })).toBe("تفضل.\nهادو ما عندهمش صورة: C3 فضي.");
+    // Asked colours that all have a picture: the reply alone.
+    expect(colourReply("تفضل.", { ...base, actions: send("كورنيار", ["C1"]), plans })).toBe("تفضل.");
+  });
+
+  it("asked to see them and none goes out: every colour in writing", () => {
+    // The model's words promise nothing: the code still writes them.
+    expect(colourReply("مليح.", { ...base, actions: send("مربعات لاصقة") })).toBe(
+      `مليح.\nما عنديش تصاور الألوان درك. الألوان تاع مربعات لاصقة: ${tilesList}. واش من لون يعجبك؟`
+    );
+    // It promises them: replyWithoutPictures says so.
+    expect(colourReply("ها هي الصور.", { ...base, actions: send("مربعات لاصقة") })).toBe(
+      `سمحلي، ما عنديش الصور نبعثهملك درك. الألوان اللي كاينين في مربعات لاصقة: ${tilesList}. واش من لون يعجبك؟`
+    );
+  });
+
+  it("never a count of colours without them: the product this conversation is about", () => {
+    expect(speaksOfColours("كاين 12 لون في المربعات اللاصقة", [])).toBe(true);
+    expect(speaksOfColours("Il y a 13 couleurs.", [])).toBe(true);
+    expect(speaksOfColours("متوفر في الرمادي.", [])).toBe(false);
+    expect(speaksOfColours("التوصيل 58 ولاية.", [])).toBe(false);
+    expect(colourReply("كاين 12 لون في المربعات اللاصقة.", { ...base, actions: [] })).toBe(
+      `كاين 12 لون في المربعات اللاصقة.\nالألوان تاع مربعات لاصقة: ${tilesList}. واش من لون يعجبك؟`
+    );
+    // Nothing to tell which product: the reply as it is.
+    expect(colourReply("كاين 12 لون.", { ...base, actions: [], preferred: [] })).toBe("كاين 12 لون.");
+    expect(colourReply("متوفر في الرمادي.", { ...base, actions: [] })).toBe("متوفر في الرمادي.");
   });
 });
