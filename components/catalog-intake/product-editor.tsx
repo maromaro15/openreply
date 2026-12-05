@@ -6,6 +6,7 @@ import { settleField } from "@/lib/catalog/intake/client/shared";
 import { blankProduct, cardOf, duplicateProduct, isUnsaved, removeProduct, restoreProduct, trashBlobs, updateProduct } from "@/lib/catalog/intake/client/state";
 import type { CardData, Dim, PhoneProduct } from "@/lib/catalog/intake/client/types";
 import { nameKey } from "@/lib/catalog/codes";
+import { productGallery } from "@/lib/catalog/intake/client/photo-files";
 import { PRICE_UNITS, sizeAsked } from "@/lib/catalog/intake/schema";
 import { ColoursField } from "./colours-field";
 import { ExtraSections } from "./extra-sections";
@@ -282,6 +283,7 @@ export function ProductEditor({
                 ids={p.photos}
                 max={limits.photosPerProduct}
                 showMain
+                gallery={productGallery(p)}
                 onAdd={(got) => store.update((s) => updateProduct(s, p.id, { photos: [...(s.items.find((x) => x.id === p.id)?.photos ?? []), ...got].slice(0, limits.photosPerProduct) }))}
                 onRemove={removePhoto}
               />

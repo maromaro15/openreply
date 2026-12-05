@@ -13,6 +13,7 @@ import { INTAKE_LIMITS } from "@/lib/catalog/intake/schema";
 import { useForm } from "./form-context";
 import { Icon } from "./icons";
 import { PhotoGrid, usePhotoUrl } from "./photos";
+import { productGallery } from "@/lib/catalog/intake/client/photo-files";
 import { Sheet } from "./sheet";
 
 type Sampler = { canvas: HTMLCanvasElement; W: number; H: number };
@@ -450,6 +451,7 @@ export function ColourStudio({
             ids={d.photos}
             max={INTAKE_LIMITS.photosPerColour}
             showMain={false}
+            gallery={productGallery(product)}
             onAdd={(got) => setD((cur) => ({ ...cur, photos: [...cur.photos, ...got].slice(0, INTAKE_LIMITS.photosPerColour) }))}
             onRemove={(i) => setD((cur) => ({ ...cur, photos: cur.photos.filter((_, j) => j !== i), removed: [...cur.removed, cur.photos[i]] }))}
           />

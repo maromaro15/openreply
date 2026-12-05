@@ -315,3 +315,30 @@
 .ci-dupcard .ci-thumb { inline-size: 52px; block-size: 52px; }
 .ci-dupact { display: grid; grid-template-columns: 1.35fr 1fr; gap: 8px; }
 .ci-dupact .ci-act { min-block-size: 48px; color: var(--ci-ink); }
+
+/* A picture tile opens the viewer. */
+.ci-phb { display: block; inline-size: 100%; block-size: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
+.ci-phb:focus-visible { outline: 3px solid var(--ci-acc); outline-offset: -3px; }
+
+/* The viewer: the whole screen, the picture as large as it fits. */
+.ci-pv { position: fixed; inset: 0; inline-size: 100vw; block-size: 100vh; block-size: 100dvh; max-inline-size: none; max-block-size: none; margin: 0; padding: 0; border: 0; background: #000; color: #fff; overflow: hidden; }
+.ci-pv[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.ci-pv::backdrop { background: #000; }
+.ci-pv-top, .ci-pv-bottom { display: flex; align-items: center; gap: 8px; padding: 10px 12px; padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right)); }
+.ci-pv-top { padding-block-start: max(10px, env(safe-area-inset-top)); justify-content: space-between; }
+.ci-pv-bottom { padding-block-end: max(12px, env(safe-area-inset-bottom)); justify-content: center; flex-wrap: wrap; }
+.ci-pv-name { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 700; }
+.ci-pv-name small { font-weight: 400; opacity: 0.75; }
+.ci-pv-btn { display: inline-flex; align-items: center; gap: 6px; min-block-size: 44px; padding: 0 16px; border: 0; border-radius: 999px; background: rgb(255 255 255 / 0.16); color: #fff; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; flex-shrink: 0; }
+.ci-pv-btn .ci-i { inline-size: 18px; block-size: 18px; }
+.ci-pv-btn:disabled { opacity: 0.5; cursor: default; }
+.ci-pv-busy { font-size: 13px; opacity: 0.8; }
+.ci-pv-stage { position: relative; min-block-size: 0; overflow: hidden; touch-action: pan-y pinch-zoom; user-select: none; -webkit-user-select: none; }
+.ci-pv-stage img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: contain; -webkit-touch-callout: none; }
+.ci-pv-nav { position: absolute; inset-block-start: 50%; translate: 0 -50%; inline-size: 48px; block-size: 64px; border: 0; border-radius: 12px; background: rgb(0 0 0 / 0.45); color: #fff; cursor: pointer; display: grid; place-items: center; }
+.ci-pv-prev { inset-inline-start: 8px; }
+.ci-pv-next { inset-inline-end: 8px; }
+.ci-pv-nav .ci-i { inline-size: 28px; block-size: 28px; }
+/* The arrow points to the side the picture comes from: "back" is drawn pointing left. */
+.ci-pv-next .ci-i, .ci-pv[dir="rtl"] .ci-pv-prev .ci-i { transform: scaleX(-1); }
+.ci-pv[dir="rtl"] .ci-pv-next .ci-i { transform: none; }

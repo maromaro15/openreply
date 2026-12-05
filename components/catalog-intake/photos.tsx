@@ -4,8 +4,10 @@ import { useCallback, useEffect, useState } from "react";
 import { isServerPhoto, randomId } from "@/lib/catalog/intake/client/ids";
 import { prepPhoto } from "@/lib/catalog/intake/client/images";
 import type { PhotoDb } from "@/lib/catalog/intake/client/photo-db";
+import type { ViewerPhoto } from "@/lib/catalog/intake/client/photo-files";
 import { useForm, useUi } from "./form-context";
 import { Icon } from "./icons";
+import { PhotoViewer } from "./photo-viewer";
 
 const urlCache = new WeakMap<PhotoDb, Map<string, string>>();
 
@@ -115,22 +117,35 @@ export function PhotoGrid({
   ids,
   max,
   showMain,
+  gallery,
   onAdd,
   onRemove,
 }: {
   ids: string[];
   max: number;
   showMain: boolean;
+  /** All the product's pictures, named: a tapped one opens among them. */
+  gallery?: { base: string; photos: ViewerPhoto[] };
   onAdd: (ids: string[]) => void;
   onRemove: (index: number) => void;
 }) {
   const { t } = useForm();
   const add = usePhotoAdder();
+  const [open, setOpen] = useState<{ base: string; photos: ViewerPhoto[]; start: number } | null>(null);
+  const view = (id: string, i: number) => {
+    const start = gallery?.photos.findIndex((photo) => photo.id === id) ?? -1;
+    // A picture just added is not in the product's list yet: this grid's own then.
+    if (gallery && start > -1) setOpen({ ...gallery, start });
+    else setOpen({ base: gallery?.base ?? "photos", photos: ids.map((pid, j) => ({ id: pid, name: `${gallery?.base ?? "photo"}_${j + 1}` })), start: i });
+  };
   return (
     <div className="ci-phg">
+      {open && <PhotoViewer photos={open.photos} start={open.start} base={open.base} onClose={() => setOpen(null)} />}
       {ids.map((id, i) => (
         <div className="ci-ph" key={id}>
-          <PhotoThumb id={id} alt={t("ph.alt", { n: i + 1 })} />
+          <button type="button" className="ci-phb" aria-label={t("pv.open", { n: i + 1 })} onClick={() => view(id, i)}>
+            <PhotoThumb id={id} alt={t("ph.alt", { n: i + 1 })} />
+          </button>
           {showMain && i === 0 && <span className="ci-phm">{t("ph.main")}</span>}
           <button type="button" className="ci-phx" aria-label={t("ph.remove", { n: i + 1 })} onClick={() => onRemove(i)}>
             <Icon name="x" />
