@@ -5,6 +5,7 @@ import { NextRequest } from "next/server";
 const state = vi.hoisted(() => ({ role: "MEMBER" as string }));
 const db = vi.hoisted(() => ({
   product: { findFirst: vi.fn() },
+  productImage: { findFirst: vi.fn() },
   productMedia: { findFirst: vi.fn() },
   facebookCampaign: { findFirst: vi.fn() },
 }));
@@ -73,6 +74,10 @@ describe("what the alert says", () => {
     expect(await describeChange("ws_a", "PUT", "/api/voice/examples/e1")).toBe("بدّل صوت البراند");
     expect(await describeChange("ws_a", "POST", "/api/facebook/conversations/c1/messages")).toBeNull();
     expect(await describeChange("ws_a", "POST", "/api/bot/test")).toBeNull();
+    // The studio's upload before saving is not a change; deleting a picture is.
+    expect(await describeChange("ws_a", "POST", "/api/catalog/images")).toBeNull();
+    db.productImage.findFirst.mockResolvedValue({ productId: "p1" });
+    expect(await describeChange("ws_a", "DELETE", "/api/catalog/images/i1")).toBe("مسح صورة من المنتوج «ND-08 ورق جدران»");
   });
 
   it("lists every change, up to twenty lines", () => {

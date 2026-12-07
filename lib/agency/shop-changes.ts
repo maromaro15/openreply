@@ -4,6 +4,9 @@
  * a Redis list; the first one of a quiet spell starts a timer, and when it
  * ends one alert lists them all, so ten photos are one message, not ten.
  * Replies to customers in the inbox and trying the bot are not changes.
+ * ponytail: noted when the request comes in, so a change the server refuses
+ * (rare: the screens check first) is listed too. Noting on success would
+ * take a line in every route.
  * No log in the dashboard: the list is deleted once sent.
  */
 import { prisma } from "@/lib/db/client";
@@ -45,7 +48,13 @@ export async function describeChange(workspaceId: string, method: string, pathna
     if (parts[1] === "intake") return "قبل كامل المنتوجات اللي كانو يستناو";
     if (parts[1] === "import") return "زاد منتوجات من ملف";
     if (parts[1] === "attributes") return "بدّل خانات المنتوجات";
-    return "بدّل صور المنتوجات";
+    if (parts[1] === "images" && parts[2]) {
+      const image = await prisma.productImage.findFirst({ where: { id: parts[2], workspaceId }, select: { productId: true } });
+      return `مسح صورة من المنتوج${image?.productId ? await productLabel(workspaceId, image.productId) : ""}`;
+    }
+    // An upload alone (the colour studio's, before saving): the product's save is the change.
+    if (parts[1] === "images") return null;
+    return `بدّل حاجة في المنتوجات (${parts[1]})`;
   }
   if (parts[0] === "facebook" && parts[1] === "campaigns") {
     if (!parts[2]) return "زاد حملة";
