@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 export async function PATCH(request: NextRequest, { params }: RouteProps) {
   const { kind, id } = await params;
   if (!isVoiceKind(kind)) return jsonError(404, "Not found");
-  const context = await requireVoice(request, "ADMIN");
+  const context = await requireVoice(request, "MEMBER");
   if (context instanceof Response) return context;
   const body = await request.json().catch(() => null);
   const parsed = kind === "examples" ? voiceExamplePatch.safeParse(body) : voiceCorrectionPatch.safeParse(body);
@@ -28,7 +28,7 @@ export async function PATCH(request: NextRequest, { params }: RouteProps) {
 export async function DELETE(request: NextRequest, { params }: RouteProps) {
   const { kind, id } = await params;
   if (!isVoiceKind(kind)) return jsonError(404, "Not found");
-  const context = await requireVoice(request, "ADMIN");
+  const context = await requireVoice(request, "MEMBER");
   if (context instanceof Response) return context;
   const deleted = await deleteVoiceRow(kind === "examples" ? "example" : "correction", id, context.workspaceId, context.platformAdmin);
   if (!deleted) return jsonError(404, "Not found");

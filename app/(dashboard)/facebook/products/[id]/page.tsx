@@ -1,5 +1,6 @@
 "use client";
 
+import { canEditShop } from "@/lib/agency/client-paths";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -55,7 +56,7 @@ export default function ProductPage() {
     );
   }
   if (!data) return <div className="panel h-64 rounded" />;
-  const canEdit = data.role === "OWNER" || data.role === "ADMIN";
+  const canEdit = canEditShop(data.role);
   // The catalog link's own form, with the draft's banner above it. Opening another product starts a fresh form.
   return (
     <PanelForm

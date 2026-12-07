@@ -20,7 +20,7 @@ export async function GET(request: NextRequest, { params }: RouteProps) {
 
 /** The whole card, as the catalog form sends it from the dashboard. */
 export async function PUT(request: NextRequest, { params }: RouteProps) {
-  const context = await requireWorkspace(request, "ADMIN");
+  const context = await requireWorkspace(request, "MEMBER");
   if (context instanceof Response) return context;
   const { id } = await params;
   const response = await panelResponse(context.workspaceId, id, await request.json().catch(() => null), 200);
@@ -33,7 +33,7 @@ const STATUSES = ["ACTIVE", "DRAFT", "ARCHIVED"] as const;
 
 /** `{ status }`: approve a draft, archive, or bring back. */
 export async function PATCH(request: NextRequest, { params }: RouteProps) {
-  const context = await requireWorkspace(request, "ADMIN");
+  const context = await requireWorkspace(request, "MEMBER");
   if (context instanceof Response) return context;
   const body = (await request.json().catch(() => null)) as { status?: unknown } | null;
   const status = body?.status;
@@ -47,7 +47,7 @@ export async function PATCH(request: NextRequest, { params }: RouteProps) {
 }
 
 export async function DELETE(request: NextRequest, { params }: RouteProps) {
-  const context = await requireWorkspace(request, "ADMIN");
+  const context = await requireWorkspace(request, "MEMBER");
   if (context instanceof Response) return context;
   if (!(await deleteProduct(context.workspaceId, (await params).id))) return jsonError(404, "Product not found.");
   return NextResponse.json({ success: true });

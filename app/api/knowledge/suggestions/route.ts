@@ -37,7 +37,7 @@ export async function GET(request: NextRequest) {
 
 /** `{ action: "reject", ids: [...] }`: reject several at once (at most REVIEW_MAX_BULK). */
 export async function POST(request: NextRequest) {
-  const context = await requireWorkspace(request, "ADMIN");
+  const context = await requireWorkspace(request, "MEMBER");
   if (context instanceof Response) return context;
   const body = (await request.json().catch(() => null)) as { action?: unknown; ids?: unknown } | null;
   const ids = Array.isArray(body?.ids) ? body.ids : null;

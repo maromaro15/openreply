@@ -11,7 +11,7 @@ const state = vi.hoisted(() => ({
   context: null as null | {
     userId: string;
     workspaceId: string;
-    role: "OWNER" | "ADMIN" | "MEMBER";
+    role: "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";
     workspace: { id: string; name: string };
   },
   /** Codes the brand has: what the import looks cards up by. */
@@ -72,7 +72,7 @@ import ar from "../../lib/facebook/i18n/ar.json";
 const ORIGIN = "http://localhost:3000";
 const BASE = `${ORIGIN}/api/catalog/import`;
 
-function as(role: "OWNER" | "ADMIN" | "MEMBER" | null) {
+function as(role: "OWNER" | "ADMIN" | "MEMBER" | "VIEWER" | null) {
   state.context = role ? { userId: "u", workspaceId: "ws_a", role, workspace: { id: "ws_a", name: "Lina" } } : null;
 }
 
@@ -162,11 +162,12 @@ beforeEach(() => {
 });
 
 describe("who may do what", () => {
-  it("lets a member download the template and preview, but not import or upload", async () => {
+  it("lets a member download the template and preview; the read-only client imports and uploads nothing", async () => {
     as("MEMBER");
     expect((await templateRoute(new NextRequest(`${BASE}/template`))).status).toBe(200);
     const file = xlsxFile([["Code", "Name"], ["A-1", "Alpha"]]);
     expect((await previewRoute(post(`${BASE}/preview`, { file }))).status).toBe(200);
+    as("VIEWER");
     expect((await confirmRoute(post(BASE, { file }))).status).toBe(403);
     expect((await imageRoute(post(`${BASE}/images`, { file: new File([new Uint8Array(3)], "A-1.jpg") }))).status).toBe(403);
     expect(lib.createProduct).not.toHaveBeenCalled();

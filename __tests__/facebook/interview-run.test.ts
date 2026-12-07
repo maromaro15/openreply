@@ -8,7 +8,7 @@ import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
-  context: null as null | { userId: string; workspaceId: string; role: "OWNER" | "ADMIN" | "MEMBER" },
+  context: null as null | { userId: string; workspaceId: string; role: "OWNER" | "ADMIN" | "MEMBER" | "VIEWER" },
 }));
 const db = vi.hoisted(() => ({
   knowledgeInterview: { findFirst: vi.fn(), findMany: vi.fn(), updateMany: vi.fn(), create: vi.fn(), count: vi.fn() },
@@ -448,8 +448,8 @@ describe("startInterviewRun / stopInterviewRun / expireIdleInterviews", () => {
 describe("/api/knowledge/interview", () => {
   const URL = "http://localhost:3000/api/knowledge/interview";
 
-  it("is for admins only", async () => {
-    state.context = { userId: "u", workspaceId: "ws_a", role: "MEMBER" };
+  it("is refused to the read-only client", async () => {
+    state.context = { userId: "u", workspaceId: "ws_a", role: "VIEWER" };
     expect((await getRoute(request(URL))).status).toBe(403);
     expect((await startRoute(request(URL, "POST", { chatId: CHAT }))).status).toBe(403);
     expect((await stopRoute(request(URL, "DELETE"))).status).toBe(403);

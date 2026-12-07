@@ -5,6 +5,7 @@
  * brand gets (clothing size, capacity, finish…), named the way its customers say
  * them. Owners and admins edit; members read.
  */
+import { canEditShop } from "@/lib/agency/client-paths";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { translateReason, type FbI18n, type FbStaticKey } from "@/lib/facebook/i18n";
@@ -201,7 +202,7 @@ export default function ProductAttributesPage() {
     };
   }, [reloadKey, t]);
 
-  const canEdit = data?.role === "OWNER" || data?.role === "ADMIN";
+  const canEdit = canEditShop(data?.role);
 
   async function call(url: string, method: string, body?: unknown): Promise<boolean> {
     setBusy(true);

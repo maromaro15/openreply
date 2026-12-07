@@ -7,6 +7,7 @@
  * where the result went. Nothing is applied: a person reviews it all.
  * Owners and admins only (the routes check it too).
  */
+import { canEditShop } from "@/lib/agency/client-paths";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import type { SourceRun } from "@/app/api/knowledge/sources/shared";
@@ -53,7 +54,7 @@ export default function KnowledgeSources() {
   const [runs, setRuns] = useState<Runs>(emptyRuns(""));
   const [starting, setStarting] = useState<Kind | null>(null);
 
-  const canRun = role === "OWNER" || role === "ADMIN";
+  const canRun = canEditShop(role);
   // Runs belong to the Page they were read for: switching Pages shows nothing stale.
   const current = runs.pageId === pageId ? runs : emptyRuns(pageId);
   const active = KINDS.some((kind) => current[kind]?.run?.state === "running");

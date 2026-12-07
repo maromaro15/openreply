@@ -9,7 +9,7 @@ const state = vi.hoisted(() => ({
   context: null as null | {
     userId: string;
     workspaceId: string;
-    role: "OWNER" | "ADMIN" | "MEMBER";
+    role: "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";
     workspace: { id: string; name: string };
   },
   row: null as null | Record<string, unknown>,
@@ -40,7 +40,7 @@ function request(method = "GET", body?: unknown, origin = "http://localhost:3000
   });
 }
 
-function as(role: "OWNER" | "ADMIN" | "MEMBER" | null) {
+function as(role: "OWNER" | "ADMIN" | "MEMBER" | "VIEWER" | null) {
   state.context = role ? { userId: "u", workspaceId: "ws_a", role, workspace: { id: "ws_a", name: "Maison Lina" } } : null;
 }
 
@@ -85,8 +85,8 @@ describe("reading the persona", () => {
 });
 
 describe("saving the persona", () => {
-  it("is for owners and admins, from this site", async () => {
-    as("MEMBER");
+  it("is refused to the read-only client, and from another site", async () => {
+    as("VIEWER");
     expect((await PUT(request("PUT", PERSONA))).status).toBe(403);
     as("ADMIN");
     expect((await PUT(request("PUT", PERSONA, "https://evil.example"))).status).toBe(403);

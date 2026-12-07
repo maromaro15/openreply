@@ -7,7 +7,7 @@ type RouteProps = { params: Promise<{ id: string }> };
 export const dynamic = "force-dynamic";
 
 export async function PATCH(request: NextRequest, { params }: RouteProps) {
-  const context = await requireWorkspace(request, "ADMIN");
+  const context = await requireWorkspace(request, "MEMBER");
   if (context instanceof Response) return context;
   const parsed = knowledgePatchSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return jsonError(400, parsed.error.issues[0]?.message ?? "Invalid entry");
@@ -19,7 +19,7 @@ export async function PATCH(request: NextRequest, { params }: RouteProps) {
 }
 
 export async function DELETE(request: NextRequest, { params }: RouteProps) {
-  const context = await requireWorkspace(request, "ADMIN");
+  const context = await requireWorkspace(request, "MEMBER");
   if (context instanceof Response) return context;
   if (!(await deleteKnowledgeEntry(context.workspaceId, (await params).id))) {
     return jsonError(404, "Entry not found.");

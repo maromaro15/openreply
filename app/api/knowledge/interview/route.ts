@@ -6,14 +6,14 @@ export const dynamic = "force-dynamic";
 
 /** The brand's latest interview, its progress and pending suggestions, with the chats and products to start one. */
 export async function GET(request: NextRequest) {
-  const context = await requireWorkspace(request, "ADMIN");
+  const context = await requireWorkspace(request, "MEMBER");
   if (context instanceof Response) return context;
   return NextResponse.json({ success: true, data: await getInterviewPanel(context.workspaceId) });
 }
 
 /** `{ chatId, productIds? }`: starts an interview (stopping the running one) and sends the first question. */
 export async function POST(request: NextRequest) {
-  const context = await requireWorkspace(request, "ADMIN");
+  const context = await requireWorkspace(request, "MEMBER");
   if (context instanceof Response) return context;
   const parsed = interviewStartSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return jsonError(400, parsed.error.issues[0]?.message ?? "Invalid request");
@@ -38,7 +38,7 @@ export async function POST(request: NextRequest) {
 
 /** Stops the running interview; what was answered stays in the suggestions. */
 export async function DELETE(request: NextRequest) {
-  const context = await requireWorkspace(request, "ADMIN");
+  const context = await requireWorkspace(request, "MEMBER");
   if (context instanceof Response) return context;
   const stopped = await stopInterviewRun(context.workspaceId);
   return NextResponse.json({ success: true, data: { stopped } });

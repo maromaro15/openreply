@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 
 /** `{ action: "approve", payload? }` (payload: the reviewer's edit) or `{ action: "reject" }`. */
 export async function PATCH(request: NextRequest, { params }: RouteProps) {
-  const context = await requireWorkspace(request, "ADMIN");
+  const context = await requireWorkspace(request, "MEMBER");
   if (context instanceof Response) return context;
   const body = (await request.json().catch(() => null)) as { action?: unknown; payload?: unknown } | null;
   if (body?.action !== "approve" && body?.action !== "reject") {

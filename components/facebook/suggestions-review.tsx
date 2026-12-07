@@ -9,6 +9,7 @@
  * Every text here came from a model reading customers' words: it is shown as
  * plain text and only written anywhere when a person approves it.
  */
+import { canEditShop } from "@/lib/agency/client-paths";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { translateReason, type FbStaticKey } from "@/lib/facebook/i18n";
@@ -153,7 +154,7 @@ export default function SuggestionsReview() {
     );
   }
 
-  const canEdit = data.role === "OWNER" || data.role === "ADMIN";
+  const canEdit = canEditShop(data.role);
   const groups = groupOf(data.suggestions);
 
   return (

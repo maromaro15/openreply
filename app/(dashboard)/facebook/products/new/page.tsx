@@ -1,5 +1,6 @@
 "use client";
 
+import { canEditShop } from "@/lib/agency/client-paths";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import PanelForm, { type TemplateAttribute } from "@/components/catalog-intake/panel-form";
@@ -29,7 +30,7 @@ export default function NewProductPage() {
 
   if (failed) return <p className="text-sm text-error">{t("Could not load the attributes.")}</p>;
   if (!data) return <div className="panel h-64 rounded" />;
-  if (data.role !== "OWNER" && data.role !== "ADMIN") {
+  if (!canEditShop(data.role)) {
     return (
       <div className="space-y-2 text-sm">
         <p className="text-muted">{t("Only owners and admins can change the products.")}</p>

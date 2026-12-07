@@ -8,6 +8,7 @@
  * matched again by the server, so a long folder shows its progress and a bad
  * picture never stops the others.
  */
+import { canEditShop } from "@/lib/agency/client-paths";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { translateReason, type FbStaticKey } from "@/lib/facebook/i18n";
@@ -135,7 +136,7 @@ export default function ProductImport() {
     };
   }, []);
 
-  const canConfirm = role === "OWNER" || role === "ADMIN";
+  const canConfirm = canEditShop(role);
 
   function resetResult() {
     setPreview(null);

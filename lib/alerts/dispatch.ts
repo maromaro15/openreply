@@ -19,6 +19,8 @@ import { EmailError, sendAlertEmail } from "./email";
 import {
   buildCatalogEmailAlert,
   buildCatalogTelegramAlert,
+  buildChangeEmailAlert,
+  buildChangeTelegramAlert,
   buildEmailAlert,
   buildTelegramAlert,
   buildTestEmailAlert,
@@ -26,6 +28,7 @@ import {
   inboxLink,
   type AlertContent,
   type CatalogAlertContent,
+  type ChangeAlertContent,
 } from "./message";
 import { recipientsForCategory } from "./routing";
 import { telegramBotToken } from "./settings";
@@ -47,6 +50,7 @@ export function alertBackoff(attemptsMade: number, err?: Error): number {
 export type Message =
   | { kind: "handoff"; content: AlertContent }
   | { kind: "catalog"; content: CatalogAlertContent }
+  | { kind: "change"; content: ChangeAlertContent }
   | { kind: "test"; brandName: string };
 
 /**
@@ -68,6 +72,8 @@ export async function deliver(
         ? buildTestTelegramAlert(message.brandName)
         : message.kind === "catalog"
           ? buildCatalogTelegramAlert(message.content)
+          : message.kind === "change"
+            ? buildChangeTelegramAlert(message.content)
           : buildTelegramAlert(message.content);
     await telegramSendMessage(
       token,
@@ -81,6 +87,8 @@ export async function deliver(
       ? buildTestEmailAlert(message.brandName)
       : message.kind === "catalog"
         ? buildCatalogEmailAlert(message.content)
+        : message.kind === "change"
+          ? buildChangeEmailAlert(message.content)
         : buildEmailAlert(message.content);
   await sendAlertEmail({ to: recipient.email ?? "", subject: alert.subject, html: alert.html, text: alert.text }, options);
 }

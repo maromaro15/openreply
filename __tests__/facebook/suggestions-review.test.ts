@@ -5,7 +5,7 @@ const state = vi.hoisted(() => ({
   context: null as null | {
     userId: string;
     workspaceId: string;
-    role: "OWNER" | "ADMIN" | "MEMBER";
+    role: "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";
     workspace: { id: string; name: string };
   },
 }));
@@ -47,7 +47,7 @@ function request(url: string, method = "GET", body?: unknown, origin = "http://l
   });
 }
 
-function as(role: "OWNER" | "ADMIN" | "MEMBER") {
+function as(role: "OWNER" | "ADMIN" | "MEMBER" | "VIEWER") {
   state.context = { userId: "u_1", workspaceId: "ws_a", role, workspace: { id: "ws_a", name: "Maison Lina" } };
 }
 
@@ -171,8 +171,8 @@ describe("GET /api/knowledge/suggestions", () => {
 });
 
 describe("PATCH /api/knowledge/suggestions/[id]: access", () => {
-  it("is for admins, from this app, with a known action", async () => {
-    as("MEMBER");
+  it("is refused to the read-only client, from this app only, with a known action", async () => {
+    as("VIEWER");
     expect((await patch({ action: "approve" })).status).toBe(403);
     as("ADMIN");
     expect((await decide(request(`${BASE}/s1`, "PATCH", { action: "approve" }, "https://evil.example"), params("s1"))).status).toBe(403);
@@ -429,8 +429,8 @@ describe("POST /api/knowledge/suggestions (bulk reject)", () => {
     });
   });
 
-  it("is for admins and takes a bounded list of ids", async () => {
-    as("MEMBER");
+  it("is refused to the read-only client and takes a bounded list of ids", async () => {
+    as("VIEWER");
     expect((await bulk(request(BASE, "POST", { action: "reject", ids: ["a"] }))).status).toBe(403);
     as("ADMIN");
     for (const body of [{ action: "approve", ids: ["a"] }, { action: "reject", ids: [] }, { action: "reject", ids: [1] }, { action: "reject" }]) {

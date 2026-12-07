@@ -11,7 +11,7 @@ const state = vi.hoisted(() => ({
   context: null as null | {
     userId: string;
     workspaceId: string;
-    role: "OWNER" | "ADMIN" | "MEMBER";
+    role: "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";
     workspace: { id: string; name: string };
   },
 }));
@@ -99,7 +99,7 @@ function request(url: string, method = "GET", body?: unknown, origin = ORIGIN) {
   });
 }
 
-function as(role: "OWNER" | "ADMIN" | "MEMBER" | null) {
+function as(role: "OWNER" | "ADMIN" | "MEMBER" | "VIEWER" | null) {
   state.context = role ? { userId: "u", workspaceId: "ws_a", role, workspace: { id: "ws_a", name: "Lina" } } : null;
 }
 
@@ -174,8 +174,8 @@ describe("the product list", () => {
 });
 
 describe("creating and changing a product", () => {
-  it("is for owners and admins only", async () => {
-    as("MEMBER");
+  it("is refused to the read-only client", async () => {
+    as("VIEWER");
     expect((await createRoute(request(`${BASE}/products`, "POST", CARD))).status).toBe(403);
     expect((await updateRoute(request(`${BASE}/products/prod_1`, "PUT", CARD), params("prod_1"))).status).toBe(403);
     expect((await statusRoute(request(`${BASE}/products/prod_1`, "PATCH", { status: "ARCHIVED" }), params("prod_1"))).status).toBe(403);
@@ -277,6 +277,7 @@ describe("the attribute template", () => {
     const body = await (await listAttributesRoute(request(`${BASE}/attributes`))).json();
     expect(body.data).toEqual({ role: "MEMBER", limit: MAX_ATTRIBUTES, attributes: [] });
     expect(lib.listAttributes).toHaveBeenCalledWith("ws_a");
+    as("VIEWER");
     expect((await createAttributeRoute(request(`${BASE}/attributes`, "POST", { label: "السمك", type: "NUMBER" }))).status).toBe(403);
   });
 
@@ -337,8 +338,8 @@ describe("uploading an image", () => {
     expect(lib.storeProductImage.mock.calls[1][1].productId).toBeNull();
   });
 
-  it("is for owners and admins", async () => {
-    as("MEMBER");
+  it("is refused to the read-only client", async () => {
+    as("VIEWER");
     expect((await uploadRoute(upload({ file: new File([PNG], "a.png") }))).status).toBe(403);
     expect(lib.storeProductImage).not.toHaveBeenCalled();
   });
@@ -412,7 +413,7 @@ describe("uploading an image", () => {
     expect(lib.deleteProductImage).toHaveBeenCalledWith("ws_a", "img_1");
     lib.deleteProductImage.mockResolvedValue(false);
     expect((await deleteImageRoute(request(`${BASE}/images/img_x`, "DELETE"), params("img_x"))).status).toBe(404);
-    as("MEMBER");
+    as("VIEWER");
     expect((await deleteImageRoute(request(`${BASE}/images/img_1`, "DELETE"), params("img_1"))).status).toBe(403);
   });
 });

@@ -33,11 +33,13 @@ const db = vi.hoisted(() => ({
   $transaction: vi.fn(),
 }));
 const queue = vi.hoisted(() => ({ add: vi.fn() }));
+const shopChanges = vi.hoisted(() => ({ noteShopChange: vi.fn() }));
 const model = vi.hoisted(() => ({ suggestFromReply: vi.fn() }));
 const store = vi.hoisted(() => ({ saveSuggestions: vi.fn() }));
 const graph = vi.hoisted(() => ({ sendMessage: vi.fn(), getMessengerProfileName: vi.fn() }));
 
 vi.mock("@/lib/db/client", () => ({ prisma: db }));
+vi.mock("@/lib/agency/shop-changes", () => ({ noteShopChange: shopChanges.noteShopChange }));
 vi.mock("@/lib/workspace-access", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/workspace-access")>()),
   getCurrentWorkspaceContext: async () => state.context,
@@ -452,28 +454,13 @@ describe("POST /api/knowledge/from-reply", () => {
     expect(await response.json()).toMatchObject({ success: false, code: "full" });
   });
 
-  it("makes a member's text a pending suggestion for an admin", async () => {
+  it("lets the shop owner (member) create the entry directly too, and notes the change for the alert", async () => {
     state.context = { userId: "u_member", workspaceId: "ws_a", role: "MEMBER" };
     const response = await post(body);
     expect(response.status).toBe(201);
-    expect(await response.json()).toEqual({ success: true, data: { mode: "suggestion", created: true } });
-    expect(db.knowledgeEntry.create).not.toHaveBeenCalled();
-    expect(store.saveSuggestions).toHaveBeenCalledWith("ws_a", "HANDOFF_REPLY", [
-      {
-        target: "faq",
-        payload: { question: "Livraison à Oran ?", answer: REPLY },
-        evidence: `Livraison à Oran ?\n→ ${REPLY}`,
-        sourceRef: "conv_1",
-        dedupeKey: suggestionDedupeKey("msg_reply", "faq", REPLY),
-      },
-    ]);
-  });
-
-  it("says so when the suggestion was already waiting", async () => {
-    state.context = { userId: "u_member", workspaceId: "ws_a", role: "MEMBER" };
-    store.saveSuggestions.mockResolvedValue(0);
-    const response = await post(body);
-    expect(await response.json()).toMatchObject({ data: { mode: "suggestion", created: false } });
+    expect(await response.json()).toEqual({ success: true, data: { mode: "entry", created: true } });
+    expect(store.saveSuggestions).not.toHaveBeenCalled();
+    expect(shopChanges.noteShopChange).toHaveBeenCalledTimes(1);
   });
 
   it("finds a message of another brand as not found", async () => {

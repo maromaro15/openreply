@@ -35,7 +35,7 @@ export async function GET(request: NextRequest, { params }: RouteProps) {
  * it is; or, as JSON `{ url, variantId }`, a link to a video on the internet.
  */
 export async function POST(request: NextRequest, { params }: RouteProps) {
-  const context = await requireWorkspace(request, "ADMIN");
+  const context = await requireWorkspace(request, "MEMBER");
   if (context instanceof Response) return context;
   const productId = (await params).id;
 
@@ -65,7 +65,7 @@ export async function POST(request: NextRequest, { params }: RouteProps) {
 
 /** `{ order: [ids] }`: the files of one colour and kind in their new order; the first is the main one. */
 export async function PATCH(request: NextRequest, { params }: RouteProps) {
-  const context = await requireWorkspace(request, "ADMIN");
+  const context = await requireWorkspace(request, "MEMBER");
   if (context instanceof Response) return context;
   const body = await request.json().catch(() => null);
   const order = Array.isArray(body?.order) && body.order.every((id: unknown) => typeof id === "string") ? (body.order as string[]) : null;

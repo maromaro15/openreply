@@ -5,7 +5,7 @@ const state = vi.hoisted(() => ({
   context: null as null | {
     userId: string;
     workspaceId: string;
-    role: "OWNER" | "ADMIN" | "MEMBER";
+    role: "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";
     workspace: { id: string; name: string };
   },
 }));
@@ -55,7 +55,7 @@ function request(url: string, method = "GET", body?: unknown, origin = "http://l
   });
 }
 
-function as(role: "OWNER" | "ADMIN" | "MEMBER") {
+function as(role: "OWNER" | "ADMIN" | "MEMBER" | "VIEWER") {
   state.context = { userId: "u", workspaceId: "ws_a", role, workspace: { id: "ws_a", name: "Maison Lina" } };
 }
 
@@ -112,7 +112,7 @@ describe("/api/bot/settings", () => {
     expect(JSON.stringify(await (await getSettings(request(`${BASE}/settings`))).json())).not.toContain("AIza");
   });
 
-  it("saves for this brand only, owners and admins only", async () => {
+  it("saves for this brand only, never for the read-only client", async () => {
     const response = await putSettings(
       request(`${BASE}/settings`, "PUT", {
         enabled: true,
@@ -141,7 +141,7 @@ describe("/api/bot/settings", () => {
       update: saved,
     });
 
-    as("MEMBER");
+    as("VIEWER");
     expect((await putSettings(request(`${BASE}/settings`, "PUT", { enabled: true, handoffMessage: "x" }))).status).toBe(403);
   });
 
@@ -205,8 +205,8 @@ describe("/api/bot/knowledge", () => {
     expect(db.knowledgeEntry.deleteMany).toHaveBeenCalledWith({ where: { id: "k_b", workspaceId: "ws_a" } });
   });
 
-  it("is read-only for members", async () => {
-    as("MEMBER");
+  it("is read-only for the client", async () => {
+    as("VIEWER");
     expect((await addEntry(request(`${BASE}/knowledge`, "POST", ENTRY))).status).toBe(403);
     expect((await patchEntry(request(`${BASE}/knowledge/k1`, "PATCH", { title: "x" }), params("k1"))).status).toBe(403);
     expect((await deleteEntry(request(`${BASE}/knowledge/k1`, "DELETE"), params("k1"))).status).toBe(403);

@@ -68,6 +68,10 @@ const COPY = {
   catalogTitle: "📦 كاتالوج جديد",
   catalogPending: "منتوج يستنى المراجعة",
   catalogOpen: "راجع المنتوجات",
+  changeTitle: "✏️ صاحب المحل بدّل حوايج",
+  changeWho: "شكون",
+  changeOpen: "شوف المنتوجات",
+  changeMore: "حوايج أخرى",
   testTitle: "🧪 تنبيه تجريبي من Amitec Reply",
   testNote: "إذا وصلك هذا، فالتنبيهات تعمل.",
 } as const;
@@ -80,6 +84,19 @@ export interface CatalogAlertContent {
   /** Absolute link to the review screen. */
   link: string;
 }
+
+/** What a shop owner changed in the dashboard, one short line each (lib/agency/shop-changes.ts). */
+export interface ChangeAlertContent {
+  brandName: string;
+  who: string;
+  changes: string[];
+  /** Absolute link to the products screen. */
+  link: string;
+}
+
+/** Lines of the list, and the length of each: 20 × 100 stays far under Telegram's limit, escaped or not. */
+const CHANGE_LINES = 20;
+const CHANGE_LENGTH = 100;
 
 /** The inbox's marks for a message without text, with their names. A Map: the type is Meta's free text. */
 const ATTACHMENT_MARKS = new Map<string, string>([
@@ -222,6 +239,20 @@ function catalogView(content: CatalogAlertContent): AlertView {
   };
 }
 
+function changeView(content: ChangeAlertContent): AlertView {
+  const shown = content.changes.slice(0, CHANGE_LINES).map((change) => `• ${truncate(oneLine(change), CHANGE_LENGTH)}`);
+  const more = content.changes.length - shown.length;
+  if (more > 0) shown.push(`• +${more} ${COPY.changeMore}`);
+  return {
+    title: COPY.changeTitle,
+    lines: [
+      { key: "brand", label: COPY.brand, value: nameValue(content.brandName) },
+      { key: "customer", label: COPY.changeWho, value: nameValue(content.who) },
+    ],
+    note: shown.join("\n"),
+  };
+}
+
 function testView(brandName: string): AlertView {
   return {
     title: COPY.testTitle,
@@ -321,7 +352,7 @@ function emailHtml(view: AlertView, subject: string, link: string | null, openLa
     ...view.lines.map(
       ({ label, value }) => `<p style="margin:0 0 8px;"><b>${escapeHtml(label)}:</b> ${escapeHtml(value)}</p>`
     ),
-    ...(view.note ? [`<p style="margin:16px 0 0;">${escapeHtml(view.note)}</p>`] : []),
+    ...(view.note ? [`<p style="margin:16px 0 0;">${escapeHtml(view.note).replace(/\n/g, "<br>")}</p>`] : []),
     ...(link ? linkHtml(link, openLabel) : []),
     "</div>",
     "</body>",
@@ -363,6 +394,25 @@ export function buildCatalogEmailAlert(content: CatalogAlertContent): { subject:
     subject,
     html: emailHtml(view, subject, content.link, COPY.catalogOpen),
     text: emailText(view, content.link, COPY.catalogOpen),
+  };
+}
+
+export function buildChangeTelegramAlert(content: ChangeAlertContent): {
+  html: string;
+  button: { text: string; url: string } | null;
+} {
+  const view = changeView(content);
+  const button = isButtonUrl(content.link) ? { text: COPY.changeOpen, url: content.link } : null;
+  return { html: telegramHtml(view), button };
+}
+
+export function buildChangeEmailAlert(content: ChangeAlertContent): { subject: string; html: string; text: string } {
+  const view = changeView(content);
+  const subject = emailSubject(COPY.changeTitle, valueOf(view, "brand"));
+  return {
+    subject,
+    html: emailHtml(view, subject, content.link, COPY.changeOpen),
+    text: emailText(view, content.link, COPY.changeOpen),
   };
 }
 

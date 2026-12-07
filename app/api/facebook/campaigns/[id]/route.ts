@@ -25,7 +25,7 @@ export async function GET(request: NextRequest, { params }: RouteProps) {
 
 /** `{ isActive }` alone pauses or resumes; anything else replaces the campaign. */
 export async function PATCH(request: NextRequest, { params }: RouteProps) {
-  const context = await requireWorkspace(request, "ADMIN");
+  const context = await requireWorkspace(request, "MEMBER");
   if (context instanceof Response) return context;
   const { id } = await params;
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
@@ -58,7 +58,7 @@ export async function PATCH(request: NextRequest, { params }: RouteProps) {
 }
 
 export async function DELETE(request: NextRequest, { params }: RouteProps) {
-  const context = await requireWorkspace(request, "ADMIN");
+  const context = await requireWorkspace(request, "MEMBER");
   if (context instanceof Response) return context;
   if (!(await deleteCampaign(context.workspaceId, (await params).id))) {
     return jsonError(404, "Campaign not found.");

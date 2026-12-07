@@ -4,6 +4,7 @@
  * The bot's persona, goal, the order details it collects and its sales
  * playbook. Owners and admins edit; members read.
  */
+import { canEditShop } from "@/lib/agency/client-paths";
 import { useEffect, useState } from "react";
 import { translateReason, type FbStaticKey } from "@/lib/facebook/i18n";
 import { useFbI18n } from "@/lib/facebook/i18n/client";
@@ -90,7 +91,7 @@ export default function PersonaForm() {
     );
   }
 
-  const canEdit = data.role === "OWNER" || data.role === "ADMIN";
+  const canEdit = canEditShop(data.role);
   const collects = persona.goal !== "ANSWER_ONLY";
   const set = <K extends keyof Persona>(key: K, value: Persona[K]) => setPersona({ ...persona, [key]: value });
 

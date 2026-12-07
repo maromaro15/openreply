@@ -10,6 +10,7 @@ import {
   type WorkspaceContext,
 } from "@/lib/workspace-access";
 import { isClientApiPath } from "./client-paths";
+import { noteShopChange } from "./shop-changes";
 
 export { CLIENT_HOME, isClientApiPath, isClientPagePath } from "./client-paths";
 
@@ -80,5 +81,8 @@ export async function requireWorkspace(
   } else if (!hasWorkspaceRole(context.role, minimumRole)) {
     return jsonError(403, "Only workspace owners and admins can do this.");
   }
+  // A shop owner's change reaches the agency owner on Telegram. Awaited for the
+  // names only (a deleted product still has one); it never throws.
+  if (context.role === "MEMBER" && !reads) await noteShopChange(context, request);
   return context;
 }

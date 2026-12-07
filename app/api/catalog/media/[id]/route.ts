@@ -48,7 +48,7 @@ export async function GET(request: NextRequest, { params }: RouteProps) {
 }
 
 export async function DELETE(request: NextRequest, { params }: RouteProps) {
-  const context = await requireWorkspace(request, "ADMIN");
+  const context = await requireWorkspace(request, "MEMBER");
   if (context instanceof Response) return context;
   if (!(await deleteMedia(context.workspaceId, (await params).id))) return jsonError(404, "الملف ماكاش.");
   return NextResponse.json({ success: true });

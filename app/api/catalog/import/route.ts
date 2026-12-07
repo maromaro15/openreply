@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
  * by code; the pictures are uploaded afterwards, one by one (./images).
  */
 export async function POST(request: NextRequest) {
-  const context = await requireWorkspace(request, "ADMIN");
+  const context = await requireWorkspace(request, "MEMBER");
   if (context instanceof Response) return context;
   const read = await readImportRequest(request, false);
   if ("error" in read) {

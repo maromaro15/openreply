@@ -14,13 +14,14 @@ import Link from "next/link";
 import Image from "next/image";
 import { zernioLink } from "@/lib/zernio-links";
 import { usePathname } from "next/navigation";
-import { clientNavSections, MESSENGER_INBOX_PATH, moduleNavSections, navItems } from "@/lib/navigation";
+import { clientNavSections, MESSENGER_INBOX_PATH, moduleNavSections, navItems, shopNavSections } from "@/lib/navigation";
 
 interface SidebarProps {
   isOpen: boolean;
   onClose: () => void;
   workspaceName: string;
-  client?: boolean;
+  /** Which menu: a brand client's, a shop owner's, or the whole one. */
+  menu?: "client" | "shop" | "full";
   /** Conversations with unread messages, shown on the Messenger inbox. */
   unread?: number;
 }
@@ -29,9 +30,11 @@ export default function Sidebar({
   isOpen,
   onClose,
   workspaceName,
-  client = false,
+  menu = "full",
   unread = 0,
 }: SidebarProps) {
+  const client = menu === "client";
+  const full = menu === "full";
   const { t } = useI18n();
   const { t: tf } = useFbI18n();
   const pathname = usePathname();
@@ -61,7 +64,7 @@ export default function Sidebar({
           style={{ paddingTop: "calc(1.25rem + env(safe-area-inset-top))" }}
         >
           <Link
-            href={client ? "/facebook/inbox" : "/dashboard"}
+            href={full ? "/dashboard" : "/facebook/inbox"}
             className="text-lg font-semibold tracking-tight"
           >
             {/* The one accent word of the app, in Instrument Serif italic. */}
@@ -70,7 +73,7 @@ export default function Sidebar({
         </div>
 
         <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-          {!client &&
+          {full &&
             navItems.map((item) => {
               const isActive =
                 pathname === item.href || pathname.startsWith(item.href + "/");
@@ -94,11 +97,11 @@ export default function Sidebar({
               );
             })}
 
-          {(client ? clientNavSections : moduleNavSections).map((section) => (
+          {(client ? clientNavSections : full ? moduleNavSections : shopNavSections).map((section) => (
             <div
               key={section.title}
               className={
-                client
+                !full
                   ? "space-y-1"
                   : "mt-4 space-y-1 border-t border-border pt-4"
               }
@@ -154,7 +157,7 @@ export default function Sidebar({
           >
             {tf("Sign out")}
           </button>
-          {!client && (
+          {full && (
             <>
               <p className="text-xs text-muted">{t("Self-hosted")}</p>
               <a

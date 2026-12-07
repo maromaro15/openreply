@@ -17,7 +17,7 @@ export default async function CatalogReviewPage({ searchParams }: { searchParams
     <CatalogReview
       switchToWorkspaceId={link.switchToWorkspaceId}
       linkForeign={link.linkForeign}
-      canManage={context ? hasWorkspaceRole(context.role, "ADMIN") : false}
+      canManage={context ? hasWorkspaceRole(context.role, "MEMBER") : false}
     />
   );
 }

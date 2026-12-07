@@ -14,7 +14,7 @@ const bodySchema = z.object({ ids: z.array(z.string().trim().min(1).max(100)).mi
  * with the reason (a code another card holds, for one).
  */
 export async function POST(request: NextRequest) {
-  const context = await requireWorkspace(request, "ADMIN");
+  const context = await requireWorkspace(request, "MEMBER");
   if (context instanceof Response) return context;
   const parsed = bodySchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return jsonError(400, `Send { ids: [...] } with 1 to ${APPROVE_ALL_MAX} product ids.`);

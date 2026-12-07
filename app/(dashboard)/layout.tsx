@@ -6,7 +6,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db/client";
 import { ensureWorkspaceForUser } from "@/lib/workspace";
 import { findSelectedMembership } from "@/lib/agency/active-workspace";
-import { CLIENT_HOME, isClientPagePath } from "@/lib/agency/client-paths";
+import { CLIENT_HOME, isPageOffLimits } from "@/lib/agency/client-paths";
 import { headers } from "next/headers";
 import { PATHNAME_HEADER } from "@/lib/pathname-header";
 
@@ -39,10 +39,11 @@ export default async function DashboardLayout({
     where: { workspaceId_userId: { workspaceId: workspace.id, userId: session.user.id } },
     select: { role: true },
   });
-  // A brand owner sees their inbox and statistics only: any other page sends them there.
+  // A brand client sees their inbox and statistics only, a shop owner (MEMBER)
+  // the shop's pages: any other page sends them to the inbox.
   // No path (the proxy did not run) counts as another page.
-  const client = membership?.role === "VIEWER";
-  if (client && !isClientPagePath((await headers()).get(PATHNAME_HEADER) ?? "")) {
+  const role = membership?.role ?? null;
+  if (isPageOffLimits(role, (await headers()).get(PATHNAME_HEADER) ?? "")) {
     redirect(CLIENT_HOME);
   }
   const accounts = await prisma.instagramAccount.findMany({
@@ -57,7 +58,7 @@ export default async function DashboardLayout({
         workspaceName={workspace.name}
         instagramUsername={accounts[0]?.username ?? null}
         instagramAccountCount={accounts.length}
-        client={client}
+        role={role}
       >
         {children}
       </DashboardShell>

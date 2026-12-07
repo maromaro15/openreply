@@ -4,5 +4,5 @@ import { getCurrentWorkspaceContext, hasWorkspaceRole } from "@/lib/workspace-ac
 
 export default async function BrandVoicePage() {
   const context = await getCurrentWorkspaceContext();
-  return <VoiceManager canManage={context ? hasWorkspaceRole(context.role, "ADMIN") : false} />;
+  return <VoiceManager canManage={context ? hasWorkspaceRole(context.role, "MEMBER") : false} />;
 }

@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 
 /** The brand's voice (or ?scope=global) as a portable JSON pack (lib/voice/format.ts). */
 export async function GET(request: NextRequest) {
-  const context = await requireVoice(request, "ADMIN");
+  const context = await requireVoice(request, "MEMBER");
   if (context instanceof Response) return context;
   const global = request.nextUrl.searchParams.get("scope") === "global";
   const pack = await exportVoicePack(global ? null : context.workspaceId);
@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
 
 /** Adds a pack's examples and corrections that are not there yet. Its scope "global" needs a platform admin. */
 export async function POST(request: NextRequest) {
-  const context = await requireVoice(request, "ADMIN");
+  const context = await requireVoice(request, "MEMBER");
   if (context instanceof Response) return context;
   const parsed = voicePackSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return jsonError(400, "This file is not a voice pack.");

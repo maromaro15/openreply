@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import Sidebar from "@/components/sidebar";
 import TopBar from "@/components/top-bar";
 import { useFbI18n } from "@/lib/facebook/i18n/client";
-import { CLIENT_HOME, isClientPagePath } from "@/lib/agency/client-paths";
+import { CLIENT_HOME, isPageOffLimits } from "@/lib/agency/client-paths";
 import { useUnreadCount, useUnreadTitle } from "@/lib/facebook/unread";
 
 interface DashboardShellProps {
@@ -13,8 +13,8 @@ interface DashboardShellProps {
   workspaceName: string;
   instagramUsername: string | null;
   instagramAccountCount: number;
-  /** A brand owner (VIEWER): their inbox and statistics only, read only (the server refuses the rest). */
-  client?: boolean;
+  /** VIEWER (brand client): inbox and statistics, read only. MEMBER (shop owner): the shop's pages. The server refuses the rest. */
+  role?: string | null;
 }
 
 export default function DashboardShell({
@@ -22,7 +22,7 @@ export default function DashboardShell({
   workspaceName,
   instagramUsername,
   instagramAccountCount,
-  client = false,
+  role = null,
 }: DashboardShellProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const { t } = useFbI18n();
@@ -31,7 +31,8 @@ export default function DashboardShell({
   const unread = useUnreadCount();
   useUnreadTitle(unread);
   // The layout already redirects on load; this covers moving between pages in the app.
-  const offLimits = client && !isClientPagePath(pathname);
+  const client = role === "VIEWER";
+  const offLimits = isPageOffLimits(role, pathname);
   useEffect(() => {
     if (offLimits) router.replace(CLIENT_HOME);
   }, [offLimits, router]);
@@ -44,7 +45,7 @@ export default function DashboardShell({
         isOpen={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
         workspaceName={workspaceName}
-        client={client}
+        menu={client ? "client" : role === "MEMBER" ? "shop" : "full"}
         unread={unread}
       />
 

@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 
 /** `{ label?, unit?, options?, sortOrder? }`: an attribute's type never changes. */
 export async function PATCH(request: NextRequest, { params }: RouteProps) {
-  const context = await requireWorkspace(request, "ADMIN");
+  const context = await requireWorkspace(request, "MEMBER");
   if (context instanceof Response) return context;
   const parsed = attributePatchSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return jsonError(400, parsed.error.issues[0]?.message ?? "Invalid attribute");
@@ -35,7 +35,7 @@ export async function PATCH(request: NextRequest, { params }: RouteProps) {
 
 /** The values already on product cards stay, unused, until the cards are saved again. */
 export async function DELETE(request: NextRequest, { params }: RouteProps) {
-  const context = await requireWorkspace(request, "ADMIN");
+  const context = await requireWorkspace(request, "MEMBER");
   if (context instanceof Response) return context;
   if (!(await deleteAttribute(context.workspaceId, (await params).id))) return jsonError(404, "Attribute not found.");
   return NextResponse.json({ success: true });

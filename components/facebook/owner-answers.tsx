@@ -5,6 +5,7 @@
  * it keeps for the next customers (docs/plan-change-4.md, section 6). An
  * answer is given on Telegram; here it is corrected, switched off or deleted.
  */
+import { canEditShop } from "@/lib/agency/client-paths";
 import { useEffect, useState } from "react";
 import { ltr } from "@/lib/catalog/bidi";
 import type { FbI18n } from "@/lib/facebook/i18n";
@@ -149,7 +150,7 @@ export default function OwnerAnswers({ t }: { t: FbI18n["t"] }) {
     }
   }
 
-  const canEdit = data?.role === "OWNER" || data?.role === "ADMIN";
+  const canEdit = canEditShop(data?.role);
   const scopeOf = (answer: SavedAnswer) =>
     answer.scope === "product"
       ? t("For the product «{name}»", { name: answer.productName ?? "" })

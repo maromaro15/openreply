@@ -25,7 +25,7 @@ export async function POST(request: NextRequest) {
 
   const result = await saveReplyAsKnowledge({
     workspaceId: context.workspaceId,
-    canEditKnowledge: hasWorkspaceRole(context.role, "ADMIN"),
+    canEditKnowledge: hasWorkspaceRole(context.role, "MEMBER"),
     ...parsed.data,
   });
   if (!result.ok) {

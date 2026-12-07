@@ -25,7 +25,7 @@ export async function GET(request: NextRequest) {
 
 /** The whole persona: every field, as the form sends it. */
 export async function PUT(request: NextRequest) {
-  const context = await requireWorkspace(request, "ADMIN");
+  const context = await requireWorkspace(request, "MEMBER");
   if (context instanceof Response) return context;
   const parsed = personaInputSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return jsonError(400, parsed.error.issues[0]?.message ?? "Invalid persona");

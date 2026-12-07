@@ -6,7 +6,7 @@ const state = vi.hoisted(() => ({
   context: null as null | {
     userId: string;
     workspaceId: string;
-    role: "OWNER" | "ADMIN" | "MEMBER";
+    role: "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";
     workspace: { id: string; name: string };
   },
 }));
@@ -479,7 +479,7 @@ function request(url: string, method = "GET", body?: unknown, origin = "http://l
   });
 }
 
-function as(role: "OWNER" | "ADMIN" | "MEMBER") {
+function as(role: "OWNER" | "ADMIN" | "MEMBER" | "VIEWER") {
   state.context = { userId: "u_1", workspaceId: "ws_a", role, workspace: { id: "ws_a", name: "Maison Lina" } };
 }
 
@@ -559,8 +559,8 @@ describe("source APIs", () => {
     }
   });
 
-  it("is for owners and admins on the active brand, same origin, and its own Pages", async () => {
-    as("MEMBER");
+  it("is refused to the read-only client, and for the active brand, same origin, and its own Pages", async () => {
+    as("VIEWER");
     expect((await postPosts(request(URLS.posts, "POST", { facebookPageId: "fp_1" }))).status).toBe(403);
     expect((await getPosts(request(`${URLS.posts}?facebookPageId=fp_1`))).status).toBe(403);
 

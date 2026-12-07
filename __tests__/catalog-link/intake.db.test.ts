@@ -886,10 +886,11 @@ describe.skipIf(!databaseUrl)("The catalog link on PostgreSQL", () => {
       expect(await status(fromPost.id)).toBe("DRAFT");
     });
 
-    it("needs an admin of the active brand, a same-origin request and 1 to 500 ids", async () => {
+    it("needs a member of the active brand who is not the read-only client, a same-origin request and 1 to 500 ids", async () => {
       const body = JSON.stringify({ ids: ["x"] });
+      // The shop owner (MEMBER) approves too (docs/plan-shop-page.md, phase 1-c).
       asUser("member_a", ids.brandA);
-      expect((await approveAllPost(dashboard("/api/catalog/intake/approve-all", { method: "POST", body }))).status).toBe(403);
+      expect((await approveAllPost(dashboard("/api/catalog/intake/approve-all", { method: "POST", body }))).status).not.toBe(403);
       asUser("viewer_a", ids.brandA);
       expect((await approveAllPost(dashboard("/api/catalog/intake/approve-all", { method: "POST", body }))).status).toBe(403);
       asUser("agency", ids.brandA);

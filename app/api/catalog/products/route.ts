@@ -27,7 +27,7 @@ export async function GET(request: NextRequest) {
 
 /** A new product, as the catalog form sends it from the dashboard (lib/catalog/intake/panel.ts). */
 export async function POST(request: NextRequest) {
-  const context = await requireWorkspace(request, "ADMIN");
+  const context = await requireWorkspace(request, "MEMBER");
   if (context instanceof Response) return context;
   return panelResponse(context.workspaceId, null, await request.json().catch(() => null), 201);
 }

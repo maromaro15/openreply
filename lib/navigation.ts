@@ -48,6 +48,14 @@ export const clientNavSections: typeof moduleNavSections = [
   },
 ];
 
+// A shop owner (MEMBER): the shop's own screens, none of the technical settings.
+export const shopNavSections: typeof moduleNavSections = [
+  {
+    title: "Facebook",
+    items: moduleNavSections[0].items.filter((item) => item.href !== "/facebook/alerts" && item.href !== "/facebook/pages"),
+  },
+];
+
 /** The Messenger inbox, where the unread badge goes. */
 export const MESSENGER_INBOX_PATH = "/facebook/inbox";
 

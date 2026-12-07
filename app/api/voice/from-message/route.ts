@@ -43,7 +43,7 @@ export async function POST(request: NextRequest) {
   const data = parsed.data;
   let result;
   if (data.kind === "correction") {
-    if (!hasWorkspaceRole(context.role, "ADMIN")) return jsonError(403, "Only workspace owners and admins can do this.");
+    if (!hasWorkspaceRole(context.role, "MEMBER")) return jsonError(403, "View only: you cannot change anything in this brand.");
     result = await addVoiceCorrection(
       context.workspaceId,
       { wrong: data.wrong, right: data.right, source: "inbox_correction", active: true },

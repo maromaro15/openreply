@@ -16,7 +16,7 @@ export default async function FacebookInboxPage({ searchParams }: { searchParams
     <MessengerInbox
       {...link}
       viewOnly={context?.role === "VIEWER"}
-      canManage={context ? hasWorkspaceRole(context.role, "ADMIN") : false}
+      canManage={context ? hasWorkspaceRole(context.role, "MEMBER") : false}
       // While a link switches brand, this brand's state would be the wrong one.
       aiReplyOff={context && !link.switchToWorkspaceId ? await aiReplyOff(context.workspaceId) : null}
     />

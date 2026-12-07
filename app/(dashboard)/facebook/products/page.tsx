@@ -4,6 +4,7 @@
  * The brand's product catalog: search by name or code, filter, approve
  * drafts, archive. Owners and admins edit; members read.
  */
+import { canEditShop } from "@/lib/agency/client-paths";
 import { use, useEffect, useState } from "react";
 import Link from "next/link";
 import { translateReason, type FbStaticKey } from "@/lib/facebook/i18n";
@@ -169,7 +170,7 @@ export default function ProductsPage({ searchParams }: { searchParams: Promise<{
     }
   }
 
-  const canEdit = role === "OWNER" || role === "ADMIN";
+  const canEdit = canEditShop(role);
 
   return (
     <div className="mx-auto max-w-5xl space-y-5">

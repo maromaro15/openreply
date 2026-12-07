@@ -19,7 +19,7 @@ export async function GET(request: NextRequest) {
 const settingsSchema = z.object({ autoSave: z.boolean() });
 
 export async function PUT(request: NextRequest) {
-  const context = await requireVoice(request, "ADMIN");
+  const context = await requireVoice(request, "MEMBER");
   if (context instanceof Response) return context;
   const parsed = settingsSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return jsonError(400, "Invalid settings");

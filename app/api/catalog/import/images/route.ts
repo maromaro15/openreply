@@ -16,7 +16,7 @@ function refuse(code: ImageErrorCode) {
  * or the colour by the name and makes the picture its own.
  */
 export async function POST(request: NextRequest) {
-  const context = await requireWorkspace(request, "ADMIN");
+  const context = await requireWorkspace(request, "MEMBER");
   if (context instanceof Response) return context;
   const max = getProductImageMaxBytes();
   const form = await readMultipart(request, max + MULTIPART_OVERHEAD);

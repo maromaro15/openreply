@@ -50,7 +50,7 @@ function tooLarge() {
  * read from the bytes, not from the name or the browser's word for it.
  */
 export async function POST(request: NextRequest) {
-  const context = await requireWorkspace(request, "ADMIN");
+  const context = await requireWorkspace(request, "MEMBER");
   if (context instanceof Response) return context;
   const max = getProductImageMaxBytes();
   // Refused before reading when the declared size is already too much, and

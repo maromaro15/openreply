@@ -25,7 +25,7 @@ export async function GET(request: NextRequest, { params }: RouteProps) {
 
 /** `{ action: "approve" }`, `{ action: "merge", targetId }` or `{ action: "reject" }`. */
 export async function POST(request: NextRequest, { params }: RouteProps) {
-  const context = await requireWorkspace(request, "ADMIN");
+  const context = await requireWorkspace(request, "MEMBER");
   if (context instanceof Response) return context;
   const parsed = draftActionSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {

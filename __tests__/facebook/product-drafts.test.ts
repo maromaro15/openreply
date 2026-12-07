@@ -13,7 +13,7 @@ const state = vi.hoisted(() => ({
   context: null as null | {
     userId: string;
     workspaceId: string;
-    role: "OWNER" | "ADMIN" | "MEMBER";
+    role: "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";
     workspace: { id: string; name: string };
   },
 }));
@@ -138,7 +138,7 @@ function post(id: string, body: unknown, origin = ORIGIN) {
 
 const info = (id: string) => infoRoute(new NextRequest(`${ORIGIN}/api/catalog/products/${id}/draft`), params(id));
 
-function as(role: "OWNER" | "ADMIN" | "MEMBER" | null, workspaceId = "ws_a") {
+function as(role: "OWNER" | "ADMIN" | "MEMBER" | "VIEWER" | null, workspaceId = "ws_a") {
   state.context = role ? { userId: "u", workspaceId, role, workspace: { id: workspaceId, name: "Lina" } } : null;
 }
 
@@ -199,7 +199,7 @@ beforeEach(() => {
 });
 
 describe("who may decide", () => {
-  it("lets a member read the draft's source but not decide", async () => {
+  it("lets a member read the draft's source; the read-only client decides nothing", async () => {
     as("MEMBER");
     const read = await info("draft_1");
     expect(read.status).toBe(200);
@@ -207,6 +207,7 @@ describe("who may decide", () => {
       sourceLink: "https://www.facebook.com/lina/posts/1",
       sourceNote: "Papier peint 3D WP-12, 1200 DA, blanc et gris",
     });
+    as("VIEWER");
     expect((await post("draft_1", { action: "approve" })).status).toBe(403);
     expect((await post("draft_1", { action: "reject" })).status).toBe(403);
     expect(fake.byId("product", "draft_1")?.status).toBe("DRAFT");

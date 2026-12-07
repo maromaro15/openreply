@@ -4,6 +4,7 @@
  * The brand's bot: its settings, its knowledge base (one tab per kind of
  * entry) and a box to try it. Owners and admins edit; members read.
  */
+import { canEditShop } from "@/lib/agency/client-paths";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import BotTester from "@/components/facebook/bot-tester";
@@ -212,7 +213,7 @@ function SettingsForm({
   onSaved: (settings: Settings) => void;
   t: FbI18n["t"];
 }) {
-  const canEdit = data.role === "OWNER" || data.role === "ADMIN";
+  const canEdit = canEditShop(data.role);
   const [settings, setSettings] = useState<Settings>(data.settings);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
@@ -426,7 +427,7 @@ export default function KnowledgePage() {
     };
   }, [reloadKey, t]);
 
-  const canEdit = settings?.role === "OWNER" || settings?.role === "ADMIN";
+  const canEdit = canEditShop(settings?.role);
 
   async function call(url: string, method: string, body?: unknown): Promise<boolean> {
     setBusy(true);

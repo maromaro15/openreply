@@ -4,6 +4,7 @@
  * Facebook campaigns of the active brand, and the log of every comment a
  * campaign matched with what happened to it.
  */
+import { canEditShop } from "@/lib/agency/client-paths";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useFbI18n } from "@/lib/facebook/i18n/client";
@@ -127,7 +128,7 @@ export default function FacebookCampaignsPage() {
     setReloadKey((key) => key + 1);
   }
 
-  const canManage = role === "OWNER" || role === "ADMIN";
+  const canManage = canEditShop(role);
 
   return (
     <div className="mx-auto max-w-6xl space-y-5">

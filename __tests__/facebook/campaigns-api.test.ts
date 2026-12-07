@@ -5,7 +5,7 @@ const state = vi.hoisted(() => ({
   context: { userId: "u", workspaceId: "ws_a", role: "ADMIN" } as null | {
     userId: string;
     workspaceId: string;
-    role: "OWNER" | "ADMIN" | "MEMBER";
+    role: "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";
   },
 }));
 const db = vi.hoisted(() => ({
@@ -118,8 +118,8 @@ describe("creating a campaign", () => {
     expect(db.facebookCampaign.create.mock.calls[0][0].data).toMatchObject({ matchAnyPost: true, postId: null });
   });
 
-  it("is for owners and admins", async () => {
-    state.context = { userId: "u", workspaceId: "ws_a", role: "MEMBER" };
+  it("is refused to the read-only client", async () => {
+    state.context = { userId: "u", workspaceId: "ws_a", role: "VIEWER" };
     expect((await create(request(BASE, "POST", valid))).status).toBe(403);
   });
 

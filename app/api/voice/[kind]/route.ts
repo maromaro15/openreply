@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 export async function POST(request: NextRequest, { params }: RouteProps) {
   const { kind } = await params;
   if (!isVoiceKind(kind)) return jsonError(404, "Not found");
-  const context = await requireVoice(request, "ADMIN");
+  const context = await requireVoice(request, "MEMBER");
   if (context instanceof Response) return context;
   const body = await request.json().catch(() => null);
   const parsed = kind === "examples" ? voiceExampleInput.safeParse(body) : voiceCorrectionInput.safeParse(body);

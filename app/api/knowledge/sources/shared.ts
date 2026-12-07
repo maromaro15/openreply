@@ -126,7 +126,7 @@ async function ownPage(workspaceId: string, facebookPageId: string) {
 }
 
 export async function readSource(request: Request, kind: SourceKind) {
-  const context = await requireWorkspace(request, "ADMIN");
+  const context = await requireWorkspace(request, "MEMBER");
   if (context instanceof Response) return context;
 
   const facebookPageId = new URL(request.url).searchParams.get("facebookPageId")?.trim() ?? "";
@@ -143,7 +143,7 @@ export async function readSource(request: Request, kind: SourceKind) {
 }
 
 export async function startSource(request: Request, kind: SourceKind) {
-  const context = await requireWorkspace(request, "ADMIN");
+  const context = await requireWorkspace(request, "MEMBER");
   if (context instanceof Response) return context;
 
   const parsed = bodySchema.safeParse(await request.json().catch(() => null));
