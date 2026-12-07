@@ -344,8 +344,17 @@
 .ci-pv[dir="rtl"] .ci-pv-next .ci-i { transform: none; }
 
 /* The media section of a product (dashboard only). */
-.ci-media-top { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; justify-content: space-between; }
-.ci-media-colour { display: grid; gap: 4px; flex: 1 1 200px; font-size: 13px; font-weight: 600; color: var(--ci-mute); }
+.ci-media-colour { display: grid; gap: 6px; font-size: 13px; font-weight: 600; color: var(--ci-mute); min-inline-size: 0; }
+.ci-media-chips { display: flex; gap: 6px; overflow-x: auto; padding-block-end: 4px; scrollbar-width: thin; }
+.ci-media-chips button { flex: none; display: inline-flex; align-items: center; gap: 6px; min-block-size: 40px; padding-inline: 12px; border: 1px solid var(--ci-line); border-radius: 999px; background: var(--ci-card); color: var(--ci-ink); font-weight: 600; font-size: 14px; white-space: nowrap; }
+.ci-media-chips button[aria-pressed="true"] { background: var(--ci-ink); color: #fff; border-color: var(--ci-ink); }
+.ci-media-chips span { background: var(--ci-acc); color: var(--ci-on-acc); border-radius: 999px; padding: 0 7px; font-size: 12px; }
+.ci-media-chips span[data-empty="true"] { background: var(--ci-soft); color: var(--ci-mute); }
+.ci-media-here { margin: 0; color: var(--ci-ink); font-weight: 400; }
+.ci-media-main { position: absolute; z-index: 1; inset-block-end: 4px; inset-inline-start: 4px; background: var(--ci-acc); color: var(--ci-on-acc); border-radius: 999px; padding: 0 8px; font-size: 11px; font-weight: 700; }
+.ci-media-zip { justify-self: start; text-decoration: none; }
+.ci-media-order { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; inline-size: 100%; }
+.ci-media-order span { margin-inline-end: auto; }
 .ci-media-progress { display: grid; gap: 6px; margin: 0; font-weight: 600; }
 .ci-media-progress progress { inline-size: 100%; accent-color: var(--ci-acc); }
 .ci-media-sec { display: grid; gap: 8px; }
@@ -374,5 +383,6 @@
 .ci-media-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: #111; font-size: 13px; }
 .ci-media-bar > div { display: flex; gap: 6px; flex-wrap: wrap; }
 .ci-media-bar .ci-btn { color: var(--ci-ink); text-decoration: none; }
+.ci-media-bar .ci-btn:disabled { opacity: 0.4; }
 .ci-media-ext { position: absolute; inset: 0; display: grid; place-items: center; font-weight: 700; color: var(--ci-mute); }
 .ci-media-open img { position: relative; }

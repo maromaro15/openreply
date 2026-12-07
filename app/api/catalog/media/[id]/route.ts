@@ -27,7 +27,7 @@ export async function GET(request: NextRequest, { params }: RouteProps) {
 
   if (query.has("thumb")) {
     if (!file.mimeType.startsWith("image/")) return jsonError(404, "No thumbnail.");
-    const thumb = await thumbnail(file.full);
+    const thumb = await thumbnail(file.id, file.full);
     if (!thumb) return jsonError(404, "No thumbnail.");
     return new Response(Readable.toWeb(createReadStream(thumb)) as ReadableStream<Uint8Array>, { headers: { ...base, "Content-Type": "image/webp" } });
   }

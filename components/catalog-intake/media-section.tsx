@@ -6,7 +6,7 @@
  * tied to a colour, and links to videos on the internet. Every change is saved
  * at once, apart from the form's "save". The words are in Darija.
  */
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { MediaItem, MediaKind } from "@/lib/catalog/media";
 import { Icon } from "./icons";
 
@@ -53,28 +53,47 @@ export function MediaSection({ productId, colours, canEdit }: { productId: strin
   const [progress, setProgress] = useState<{ done: number; total: number; share: number } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [link, setLink] = useState("");
-  const [open, setOpen] = useState<number | null>(null);
+  /** The id of the file open in the viewer. */
+  const [open, setOpen] = useState<string | null>(null);
   const base = `/api/catalog/products/${encodeURIComponent(productId)}/media`;
 
+  // Read again after a deletion or a new order: the numbers in the names change.
+  const reload = useCallback(
+    () =>
+      fetch(base, { cache: "no-store" })
+        .then((response) => response.json())
+        .then((payload) => setItems(payload?.success ? payload.data.items : []))
+        .catch(() => setItems((current) => current ?? [])),
+    [base]
+  );
   useEffect(() => {
-    let cancelled = false;
-    fetch(base, { cache: "no-store" })
-      .then((response) => response.json())
-      .then((payload) => !cancelled && setItems(payload?.success ? payload.data.items : []))
-      .catch(() => !cancelled && setItems([]));
-    return () => {
-      cancelled = true;
-    };
-  }, [base]);
+    void reload();
+  }, [reload]);
 
   const colourLabel = (id: string | null) => {
     const found = colours.find((c) => c.id === id);
     return found ? [found.code, found.name].filter(Boolean).join(" ") : "كل الألوان";
   };
-  const files = (items ?? []).filter((item) => item.kind !== "LINK");
-  const links = (items ?? []).filter((item) => item.kind === "LINK");
-  // The viewer goes through the files in the order the sections show them.
+  const inColour = (item: MediaItem, id: string) => (item.variantId ?? "") === id;
+  const countOf = (id: string) => (items ?? []).filter((item) => inColour(item, id)).length;
+  // Only the colour picked is shown, so the colours never mix.
+  const mine = (items ?? []).filter((item) => inColour(item, colour));
+  const files = mine.filter((item) => item.kind !== "LINK");
+  const links = mine.filter((item) => item.kind === "LINK");
+  // The viewer goes through the colour's files in the order the sections show them.
   const ordered = SECTIONS.flatMap((section) => files.filter((item) => item.kind === section.kind));
+
+  /** Moves a file inside its kind: to `to` (0 is the first, the main one). */
+  async function move(item: MediaItem, to: number) {
+    const group = ordered.filter((other) => other.kind === item.kind).map((other) => other.id);
+    const order = group.filter((id) => id !== item.id);
+    order.splice(Math.max(0, Math.min(to, order.length)), 0, item.id);
+    setProblem(null);
+    const response = await fetch(base, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ order }) }).catch(() => null);
+    const payload = await response?.json().catch(() => null);
+    if (payload?.success) setItems(payload.data.items);
+    else setProblem(payload?.error ?? "ما وصلناش للسيرفر. عاود جرّب.");
+  }
 
   async function upload(kind: FileKind, list: FileList | null) {
     if (!list?.length) return;
@@ -95,7 +114,7 @@ export function MediaSection({ productId, colours, canEdit }: { productId: strin
   async function remove(item: MediaItem) {
     if (!window.confirm(item.kind === "LINK" ? "نحّي هاد الرابط؟" : `نحّي ${item.name}؟`)) return;
     const response = await fetch(`/api/catalog/media/${item.id}`, { method: "DELETE" }).catch(() => null);
-    if (response?.ok || response?.status === 404) setItems((current) => (current ?? []).filter((other) => other.id !== item.id));
+    if (response?.ok || response?.status === 404) await reload();
     else setProblem("ما تنحّاش. عاود جرّب.");
   }
 
@@ -121,25 +140,19 @@ export function MediaSection({ productId, colours, canEdit }: { productId: strin
         <p>تتحفظ بالجودة الأصلية. الاسم يديرو النظام: كود اللون - النوع - الرقم.</p>
       </div>
 
-      <div className="ci-media-top">
-        {canEdit && (
-          <label className="ci-media-colour">
-            <span>هاد الصور لأنهي لون؟</span>
-            <select className="ci-in ci-sel" value={colour} onChange={(event) => setColour(event.target.value)}>
-              <option value="">كل الألوان</option>
-              {colours.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {[c.code, c.name].filter(Boolean).join(" ")}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        {files.length + links.length > 0 && (
-          <a className="ci-btn" href={`${base}/zip`} download>
-            تحميل الكل (ZIP)
-          </a>
-        )}
+      <div className="ci-media-colour">
+        <span>اختار اللون:</span>
+        <div className="ci-media-chips" role="group" aria-label="الألوان">
+          {[{ id: "", label: "عام (كل الألوان)" }, ...colours.map((c) => ({ id: c.id, label: [c.code, c.name].filter(Boolean).join(" ") }))].map((chip) => (
+            <button key={chip.id || "all"} type="button" aria-pressed={colour === chip.id} onClick={() => setColour(chip.id)}>
+              <bdi>{chip.label}</bdi>
+              <span data-empty={countOf(chip.id) === 0}>{countOf(chip.id)}</span>
+            </button>
+          ))}
+        </div>
+        <p className="ci-media-here">
+          راك تشوف وتزيد في: <b>{colourLabel(colour || null)}</b>
+        </p>
       </div>
 
       {progress && (
@@ -167,7 +180,8 @@ export function MediaSection({ productId, colours, canEdit }: { productId: strin
               <div className="ci-media-grid">
                 {mine.map((item) => (
                   <div key={item.id} className="ci-media-tile">
-                    <button type="button" className="ci-media-open" onClick={() => setOpen(ordered.indexOf(item))} aria-label={`كبّر ${item.name}`}>
+                    <button type="button" className="ci-media-open" onClick={() => setOpen(item.id)} aria-label={`كبّر ${item.name}`}>
+                      {item === mine.find((other) => other.kind === item.kind) && <span className="ci-media-main">الرئيسية</span>}
                       {isVideo(item) ? (
                         <>
                           <video src={`${fileUrl(item)}#t=0.1`} preload="metadata" muted playsInline />
@@ -218,7 +232,6 @@ export function MediaSection({ productId, colours, canEdit }: { productId: strin
                 <a href={item.url ?? undefined} target="_blank" rel="noopener noreferrer" dir="ltr">
                   {item.url}
                 </a>
-                <small>{colourLabel(item.variantId)}</small>
                 {canEdit && (
                   <button type="button" className="ci-media-del" onClick={() => void remove(item)} aria-label="نحّي الرابط">
                     ×
@@ -238,8 +251,21 @@ export function MediaSection({ productId, colours, canEdit }: { productId: strin
         </section>
       )}
 
-      {open !== null && ordered[open] && (
-        <Viewer items={ordered} index={open} colourLabel={colourLabel} onMove={setOpen} onClose={() => setOpen(null)} />
+      {items !== null && (items ?? []).length > 0 && (
+        <a className="ci-btn ci-media-zip" href={`${base}/zip`} download>
+          تحميل الكل (ZIP): كل الألوان، فولدر لكل لون
+        </a>
+      )}
+
+      {open !== null && ordered.some((item) => item.id === open) && (
+        <Viewer
+          items={ordered}
+          index={ordered.findIndex((item) => item.id === open)}
+          colourLabel={colourLabel}
+          onMove={(index) => setOpen(ordered[index].id)}
+          onClose={() => setOpen(null)}
+          onReorder={canEdit ? move : undefined}
+        />
       )}
     </div>
   );
@@ -251,15 +277,20 @@ function Viewer({
   colourLabel,
   onMove,
   onClose,
+  onReorder,
 }: {
   items: MediaItem[];
   index: number;
   colourLabel: (id: string | null) => string;
   onMove: (index: number) => void;
   onClose: () => void;
+  onReorder?: (item: MediaItem, to: number) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const item = items[index];
+  // Its place among the files of its own kind: the order the bot will follow.
+  const group = items.filter((other) => other.kind === item.kind);
+  const place = group.indexOf(item);
   const go = (step: number) => onMove((index + step + items.length) % items.length);
 
   useEffect(() => {
@@ -306,6 +337,22 @@ function Viewer({
           <a className="ci-btn" href={`${fileUrl(item)}?download=1`} download>
             تحميل
           </a>
+        </div>
+        {onReorder && group.length > 1 && (
+          <div className="ci-media-order">
+            <span>الترتيب: {place + 1} من {group.length}</span>
+            <button type="button" className="ci-btn" disabled={place === 0} onClick={() => onReorder(item, 0)}>
+              ⭐ خليها الرئيسية
+            </button>
+            <button type="button" className="ci-btn" disabled={place === 0} onClick={() => onReorder(item, place - 1)}>
+              قدّمها
+            </button>
+            <button type="button" className="ci-btn" disabled={place === group.length - 1} onClick={() => onReorder(item, place + 1)}>
+              أخّرها
+            </button>
+          </div>
+        )}
+        <div>
           <button type="button" className="ci-cta" onClick={() => dialog.current?.close()}>
             سكّر
           </button>

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { jsonError, requireWorkspace } from "@/lib/agency/http";
-import { addMediaLink, cleanLink, isFileKind, listMedia, storeMedia } from "@/lib/catalog/media";
+import { addMediaLink, cleanLink, isFileKind, listMedia, reorderMedia, storeMedia } from "@/lib/catalog/media";
 
 type RouteProps = { params: Promise<{ id: string }> };
 
@@ -61,4 +61,15 @@ export async function POST(request: NextRequest, { params }: RouteProps) {
   });
   if (!result.ok) return refused(result.error);
   return NextResponse.json({ success: true, data: { item: result.item } }, { status: 201 });
+}
+
+/** `{ order: [ids] }`: the files of one colour and kind in their new order; the first is the main one. */
+export async function PATCH(request: NextRequest, { params }: RouteProps) {
+  const context = await requireWorkspace(request, "ADMIN");
+  if (context instanceof Response) return context;
+  const body = await request.json().catch(() => null);
+  const order = Array.isArray(body?.order) && body.order.every((id: unknown) => typeof id === "string") ? (body.order as string[]) : null;
+  if (!order?.length || !(await reorderMedia(context.workspaceId, (await params).id, order))) return jsonError(400, "الترتيب ماشي صحيح. حدّث الصفحة وعاود.");
+  const media = await listMedia(context.workspaceId, (await params).id);
+  return NextResponse.json({ success: true, data: media });
 }

@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { jsonError, requireWorkspace } from "@/lib/agency/http";
 import { panelForm } from "@/lib/catalog/intake/panel";
 import { panelResponse } from "@/lib/catalog/intake/panel-http";
+import { syncMediaNames } from "@/lib/catalog/media";
 import { deleteProduct, getProduct, setProductStatus } from "@/lib/catalog/products";
 
 type RouteProps = { params: Promise<{ id: string }> };
@@ -21,7 +22,11 @@ export async function GET(request: NextRequest, { params }: RouteProps) {
 export async function PUT(request: NextRequest, { params }: RouteProps) {
   const context = await requireWorkspace(request, "ADMIN");
   if (context instanceof Response) return context;
-  return panelResponse(context.workspaceId, (await params).id, await request.json().catch(() => null), 200);
+  const { id } = await params;
+  const response = await panelResponse(context.workspaceId, id, await request.json().catch(() => null), 200);
+  // A new product or colour code renames the media files on the disk.
+  if (response.ok) await syncMediaNames(context.workspaceId, id).catch((error) => console.error("[media] rename failed:", error));
+  return response;
 }
 
 const STATUSES = ["ACTIVE", "DRAFT", "ARCHIVED"] as const;

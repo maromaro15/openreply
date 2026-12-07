@@ -14,7 +14,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { link, mkdir, open, rm, stat, unlink } from "node:fs/promises";
+import { link, mkdir, open, rename, rm, rmdir, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { crc32 } from "node:zlib";
@@ -134,7 +134,7 @@ type Row = Awaited<ReturnType<typeof readRows>>[number];
 function readRows(workspaceId: string, productId: string) {
   return prisma.productMedia.findMany({
     where: { workspaceId, productId },
-    orderBy: [{ kind: "asc" }, { createdAt: "asc" }],
+    orderBy: [{ kind: "asc" }, { seq: "asc" }, { createdAt: "asc" }],
     include: { variant: { select: { code: true } } },
   });
 }
@@ -162,7 +162,7 @@ export async function readMediaFile(workspaceId: string, id: string) {
   const row = await prisma.productMedia.findFirst({ where: { id, workspaceId }, include: { variant: { select: { code: true } } } });
   if (!row?.path || !row.mimeType) return null;
   const full = absolutePath(row.path);
-  return full ? { full, mimeType: row.mimeType, size: row.size ?? 0, name: itemOf(row).name } : null;
+  return full ? { id: row.id, full, mimeType: row.mimeType, size: row.size ?? 0, name: itemOf(row).name } : null;
 }
 
 // ─── Writing ────────────────────────────────────────────────────────────────
@@ -306,29 +306,93 @@ export async function addMediaLink(
   return { ok: true, item: itemOf(row) };
 }
 
+type StoredFile = { id: string; path: string | null };
+
 /** Removes the files of rows already gone from the database (best effort: a missing file is fine). */
-export async function removeFiles(paths: (string | null)[]): Promise<void> {
-  for (const relative of paths) {
-    const full = relative && absolutePath(relative);
-    if (!full) continue;
-    await unlink(full).catch(() => undefined);
-    await rm(thumbPath(full), { force: true }).catch(() => undefined);
+export async function removeFiles(files: StoredFile[]): Promise<void> {
+  for (const file of files) {
+    const full = file.path && absolutePath(file.path);
+    if (full) await unlink(full).catch(() => undefined);
+    await rm(thumbPath(file.id), { force: true }).catch(() => undefined);
   }
 }
 
-/** The paths of a product's files, read before the product is deleted so they can be removed after. */
-export async function mediaPathsOf(workspaceId: string, productId: string): Promise<string[]> {
-  const rows = await prisma.productMedia.findMany({ where: { workspaceId, productId, path: { not: null } }, select: { path: true } });
-  return rows.map((row) => row.path!);
+/** A product's files, read before the product is deleted so they can be removed after. */
+export function mediaPathsOf(workspaceId: string, productId: string): Promise<StoredFile[]> {
+  return prisma.productMedia.findMany({ where: { workspaceId, productId, path: { not: null } }, select: { id: true, path: true } });
+}
+
+/** Numbers 1, 2, 3… in the given order: the first is the main one. */
+async function renumber(ids: string[]) {
+  await prisma.$transaction(ids.map((id, index) => prisma.productMedia.update({ where: { id }, data: { seq: index + 1 } })));
 }
 
 export async function deleteMedia(workspaceId: string, id: string): Promise<boolean> {
-  const row = await prisma.productMedia.findFirst({ where: { id, workspaceId }, select: { path: true } });
+  const row = await prisma.productMedia.findFirst({ where: { id, workspaceId } });
   if (!row) return false;
   const deleted = await prisma.productMedia.deleteMany({ where: { id, workspaceId } });
   if (deleted.count !== 1) return false;
-  await removeFiles([row.path]);
+  await removeFiles([row]);
+  // The others of its colour and kind close the gap, so 01 stays the main one.
+  const rest = await prisma.productMedia.findMany({
+    where: { productId: row.productId, variantId: row.variantId, kind: row.kind },
+    orderBy: [{ seq: "asc" }, { createdAt: "asc" }],
+    select: { id: true },
+  });
+  await renumber(rest.map((other) => other.id));
+  await syncMediaNames(workspaceId, row.productId);
   return true;
+}
+
+/**
+ * Puts the files of one colour and kind in the order given (every one of
+ * them, once): the first becomes 01, the main one. False when the list does
+ * not match the files of that colour and kind exactly.
+ */
+export async function reorderMedia(workspaceId: string, productId: string, ids: string[]): Promise<boolean> {
+  const first = await prisma.productMedia.findFirst({ where: { id: ids[0] ?? "", workspaceId, productId } });
+  if (!first || first.kind === "LINK") return false;
+  const group = await prisma.productMedia.findMany({
+    where: { productId, variantId: first.variantId, kind: first.kind },
+    select: { id: true },
+  });
+  if (group.length !== ids.length || new Set(ids).size !== ids.length || !group.every((row) => ids.includes(row.id))) return false;
+  await renumber(ids);
+  await syncMediaNames(workspaceId, productId);
+  return true;
+}
+
+/**
+ * Renames the product's files on the disk to the names the system gives them
+ * now (after a new order, a deletion, a new product or colour code), through
+ * a temporary name first, so two files can swap names.
+ * shortcut: no lock; two renames of the same product at the same moment could
+ * mix up. One person edits a product in the dashboard, so that is fine for now.
+ */
+export async function syncMediaNames(workspaceId: string, productId: string): Promise<void> {
+  const product = await prisma.product.findFirst({ where: { id: productId, workspaceId }, select: { id: true, code: true } });
+  const workspace = await prisma.workspace.findUnique({ where: { id: workspaceId }, select: { id: true, name: true } });
+  if (!product || !workspace) return;
+  const rows = await readRows(workspaceId, productId);
+  const root = mediaDir();
+  const moves = rows
+    .filter((row) => row.path && row.mimeType)
+    .map((row) => ({ row, to: path.join(shopFolder(workspace), productFolder(product), itemOf(row).name) }))
+    .filter((move) => move.to !== move.row.path && absolutePath(move.row.path!) && absolutePath(move.to));
+  if (!moves.length) return;
+  await mkdir(path.join(root, ".tmp"), { recursive: true });
+  for (const move of moves) await rename(path.join(root, move.row.path!), path.join(root, ".tmp", move.row.id));
+  for (const move of moves) {
+    await mkdir(path.dirname(path.join(root, move.to)), { recursive: true });
+    await rename(path.join(root, ".tmp", move.row.id), path.join(root, move.to));
+  }
+  // Two steps here too: the paths are unique.
+  await prisma.$transaction([
+    ...moves.map((move) => prisma.productMedia.update({ where: { id: move.row.id }, data: { path: `.tmp/${move.row.id}` } })),
+    ...moves.map((move) => prisma.productMedia.update({ where: { id: move.row.id }, data: { path: move.to } })),
+  ]);
+  // A folder left empty by a new product code goes.
+  for (const move of moves) await rmdir(path.dirname(path.join(root, move.row.path!))).catch(() => undefined);
 }
 
 // ─── Serving ────────────────────────────────────────────────────────────────
@@ -351,14 +415,15 @@ export function parseRange(header: string | null, size: number): { start: number
   return start > end || start >= size ? "bad" : { start, end };
 }
 
-const thumbPath = (full: string) => path.join(path.dirname(full), ".thumbs", `${path.basename(full)}.webp`);
+/** By the file's id, so a rename never mixes two files' small pictures up. */
+const thumbPath = (id: string) => path.join(mediaDir(), ".thumbs", `${id}.webp`);
 
 /**
  * A small WebP of a photo for the grid, made once and kept next to it; null
  * when the photo cannot be decoded (a HEIC the build has no decoder for).
  */
-export async function thumbnail(full: string): Promise<string | null> {
-  const thumb = thumbPath(full);
+export async function thumbnail(id: string, full: string): Promise<string | null> {
+  const thumb = thumbPath(id);
   if (await stat(thumb).then(() => true, () => false)) return thumb;
   // Loaded here only: the workers read this module through products.ts and never make one.
   const [{ default: sharp }, { inTurn }] = await Promise.all([import("sharp"), import("./intake/image")]);
@@ -408,7 +473,7 @@ export async function productZip(workspaceId: string, productId: string): Promis
   for (const row of rows) {
     const full = row.path && absolutePath(row.path);
     if (!full || row.size === null || row.crc32 === null) continue;
-    parts.push({ name: encoder.encode(`${listed.folder}/${unique(itemOf(row).name)}`), crc: row.crc32, size: row.size, full });
+    parts.push({ name: encoder.encode(`${listed.folder}/${fileSafe(row.variant?.code ?? "") || "عام"}/${unique(itemOf(row).name)}`), crc: row.crc32, size: row.size, full });
   }
   const links = rows.filter((row) => row.kind === "LINK" && row.url).map((row) => `${row.variant?.code ? `${row.variant.code}: ` : ""}${row.url}`);
   if (links.length) {
