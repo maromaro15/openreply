@@ -65,7 +65,7 @@ services:
     command: ["sh", "-c", "npx prisma migrate deploy && exec npm run start"]
     volumes:
       # The products' media section (docs/plan-shop-page.md): original photos and videos.
-      # Not in the daily database backup.
+      # backup.sh snapshots it every night (hard links), next to the dump.
       - media:/app/data/media
     expose:
       - "3000"
