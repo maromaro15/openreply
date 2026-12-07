@@ -489,8 +489,8 @@ describe("a name several products share, and a reply that speaks of pictures", (
       expect(planned.plans).toMatchObject([{ type: "colours", productId: "p-full" }]);
       expect(planned.plans[0].cards.map((card) => card.title)).toEqual([
         "88021 رمادي فاتح مع رمادي",
-        "رمادي فاتح مع أنتراسيت رمادي فاتح مع أنتراسيت",
-        "رمادي فاتح مع رمادي رمادي فاتح مع رمادي",
+        "رمادي فاتح مع أنتراسيت",
+        "رمادي فاتح مع رمادي",
       ]);
     }
     // The same pictures: the one this conversation names first.

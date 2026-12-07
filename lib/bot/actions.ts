@@ -260,10 +260,15 @@ function imageOf(path: unknown): string | null {
 // ─── Cards ──────────────────────────────────────────────────────────────────
 
 /** A colour's title on its card: "<code> <name>". */
+/** A colour as the customer reads it: «code name», the code once when its name is the same word («ابيض», not «ابيض ابيض»). */
+export function colourLabel(code: string, name: string | null | undefined): string {
+  const oneCode = oneLine(code);
+  const oneName = oneLine(name);
+  return oneName && foldName(oneName) !== foldName(oneCode) ? `${oneCode} ${oneName}` : oneCode;
+}
+
 function colourTitle(variant: Variant): string {
-  const code = oneLine(variant.code);
-  const name = oneLine(variant.name);
-  return cut(name ? `${code} ${name}` : code, CARD_TEXT_MAX);
+  return cut(colourLabel(variant.code, variant.name), CARD_TEXT_MAX);
 }
 
 function colourCard(product: ActionProduct, variant: Variant, imagePath: string): ActionCard {
@@ -703,11 +708,7 @@ function variantsOf(product: ActionProduct): Variant[] {
 /** "1 بني، 2 أبيض، أبيض، …": every colour, its code then its name (once when they are the same word). */
 function colourList(variants: Variant[], french: boolean): string {
   return variants
-    .map((variant) => {
-      const code = oneLine(variant.code);
-      const name = oneLine(variant.name);
-      return name && foldName(name) !== foldName(code) ? `${code} ${name}` : code;
-    })
+    .map((variant) => colourLabel(variant.code, variant.name))
     .join(french ? ", " : "، ");
 }
 

@@ -21,6 +21,7 @@ import { prisma } from "@/lib/db/client";
 import { HANDOFF_CATEGORIES } from "@/lib/handoff/categories";
 import { DEFAULT_ORDER_FIELDS, orderSummary, parseOrderDraft, type OrderFieldValue } from "@/lib/bot/order";
 import { publicImagePath } from "@/lib/catalog/images";
+import { colourLabel } from "@/lib/bot/actions";
 import { PICTURES } from "./bot-actions-send";
 import { IMAGE, parseImageAnalysis } from "./image-recognition";
 import { mediaPath } from "./media";
@@ -263,14 +264,21 @@ const plain = (text: string | null | undefined) => (text ?? "").replace(/\s+/g, 
  * nothing fits keeps its words, without a picture.
  */
 export function sentCards(text: string | null, products: PictureProduct[]): SentCard[] {
-  return plain(text)
+  // Since 2026-12-07 a colours row starts with its product's name («باركي: PA-1 بني · …», sentText in lib/bot/actions.ts).
+  const raw = plain(text);
+  const owner = products
+    .map((product) => plain(product.name))
+    .filter((name) => name && raw.startsWith(`${name}: `))
+    .sort((a, b) => b.length - a.length)[0];
+  const pool = owner ? products.filter((product) => plain(product.name) === owner) : products;
+  return (owner ? raw.slice(owner.length + 2) : raw)
     .split(" · ")
     .filter(Boolean)
     .map((title) => {
       const fits = [
-        ...products.flatMap((product) =>
+        ...pool.flatMap((product) =>
           product.variants
-            .filter((variant) => plain(variant.name ? `${variant.code} ${variant.name}` : variant.code) === title)
+            .filter((variant) => [plain(variant.name ? `${variant.code} ${variant.name}` : variant.code), plain(colourLabel(variant.code, variant.name))].includes(title))
             .map((variant) => ({ title, subtitle: product.name, imagePath: variant.imagePath }))
         ),
         ...products

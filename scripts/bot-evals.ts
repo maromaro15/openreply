@@ -22,7 +22,7 @@ import "dotenv/config";
 import { randomBytes } from "node:crypto";
 import { prisma } from "../lib/db/client";
 import { loadActionProducts } from "../lib/facebook/bot-actions-send";
-import type { ActionProduct } from "../lib/bot/actions";
+import { colourLabel, type ActionProduct } from "../lib/bot/actions";
 
 const BASE = (process.env.BASE ?? "http://localhost:3917").replace(/\/$/, "");
 const workspaceId = process.argv[2];
@@ -61,7 +61,7 @@ async function chat(token: string) {
 
 const said = (turn: Turn) => (turn.decision.kind === "reply" ? (turn.decision.text ?? "") : turn.handoffMessage);
 const setOf = (turn: Turn, type: string) => turn.pictures?.sets.find((set) => set.type === type);
-const colourTitle = (variant: ActionProduct["variants"][number]) => (variant.name ? `${variant.code} ${variant.name}` : variant.code);
+const colourTitle = (variant: ActionProduct["variants"][number]) => colourLabel(variant.code, variant.name);
 
 /** The product to sell: the most colours with photos in the media section. Its colour: the one with the most photos. */
 function pick(products: ActionProduct[]) {

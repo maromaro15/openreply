@@ -282,6 +282,16 @@ describe("the cards of a carousel the bot sent", () => {
     ]);
   });
 
+  it("a row since 2026-12-07: the product's name first, and a colour named by its code once", () => {
+    const glued = { name: "باركي", code: "ND-14", imagePath: "/m/nd14", variants: [colour("ابيض", "أبيض", "/m/white"), colour("24", "رمادي", "/m/grey")] };
+    expect(sentCards("باركي: ابيض · 24 رمادي", [wall, copy, glued])).toEqual([
+      { title: "ابيض", subtitle: "باركي", imagePath: "/m/white" },
+      { title: "24 رمادي", subtitle: "باركي", imagePath: "/m/grey" },
+    ]);
+    // The old form of the same colour still reads.
+    expect(sentCards("ابيض أبيض", [glued])[0].imagePath).toBe("/m/white");
+  });
+
   it("a title nothing fits keeps its words, without a picture", () => {
     expect(sentCards("99 أخضر", [wall])).toEqual([{ title: "99 أخضر", subtitle: null, imagePath: null }]);
     expect(sentCards(null, [wall])).toEqual([]);
