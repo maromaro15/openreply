@@ -124,7 +124,7 @@ export function MediaSection({ productId, colours, canEdit }: { productId: strin
       <div className="ci-media-top">
         {canEdit && (
           <label className="ci-media-colour">
-            <span>اللون تاع الملفات الجايين</span>
+            <span>هاد الصور لأنهي لون؟</span>
             <select className="ci-in ci-sel" value={colour} onChange={(event) => setColour(event.target.value)}>
               <option value="">كل الألوان</option>
               {colours.map((c) => (
