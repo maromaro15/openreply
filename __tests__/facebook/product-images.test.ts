@@ -353,8 +353,9 @@ describe("deleting an image", () => {
     await expect(deleteProductImage("ws_b", "img_a")).resolves.toBe(false);
     await expect(deleteProductImage("ws_a", "img_a")).resolves.toBe(true);
     await expect(deleteProductImage("ws_a", "img_missing")).resolves.toBe(false);
-    expect(db.productImage.deleteMany).toHaveBeenNthCalledWith(1, { where: { id: "img_a", workspaceId: "ws_b" } });
-    expect(db.productImage.deleteMany).toHaveBeenNthCalledWith(2, { where: { id: "img_a", workspaceId: "ws_a" } });
+    // A media file's bot copy is never deleted here: it goes with its file.
+    expect(db.productImage.deleteMany).toHaveBeenNthCalledWith(1, { where: { id: "img_a", workspaceId: "ws_b", media: { is: null } } });
+    expect(db.productImage.deleteMany).toHaveBeenNthCalledWith(2, { where: { id: "img_a", workspaceId: "ws_a", media: { is: null } } });
   });
 });
 

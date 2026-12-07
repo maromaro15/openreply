@@ -23,11 +23,13 @@ import {
   updateProduct,
   type ProductResult,
 } from "@/lib/catalog/products";
+import { normalizeCode } from "@/lib/catalog/codes";
+import { adoptImages, syncBotImages } from "@/lib/catalog/media";
 import { prisma } from "@/lib/db/client";
 import { mapIntakeProduct } from "./map";
 import { PANEL_LIMITS, panelProductSchema } from "./schema";
-import { cardFromProduct, cardIdOfProduct, productSelect } from "./shared";
-import { colourImageRows, placeImages, usedPhotoIds } from "./submit";
+import { cardFromProduct, cardIdOfProduct, productSelect, shortId } from "./shared";
+import { colourImageRows, placeImages, swatchRowsOf, usedPhotoIds } from "./submit";
 
 /** What the form shows for a product, and what the dashboard keeps beside it. */
 export type PanelForm = { card: CardData; left: { price: string; howToUse: string } };
@@ -94,7 +96,11 @@ export async function savePanel(workspaceId: string, productId: string | null, s
   const unknown = publicIds.find((id) => !rowOf.has(id));
   if (unknown) return { ok: false, error: "unknown_image", detail: unknown };
   const imageOf = (publicId: string) => rowOf.get(publicId) ?? null;
-  const colourRows = await colourImageRows(workspaceId, product, imageOf, []);
+  // A saved product that is not a draft keeps its pictures in the media section: the form shows none and changes none.
+  const mediaOwned = !!before && before.status !== "DRAFT";
+  if (mediaOwned) await keepRenamedColours(workspaceId, before, product.colours);
+  const held = mediaOwned ? await prisma.productVariant.findMany({ where: { workspaceId, productId: productId! }, select: { codeKey: true, imageId: true } }) : [];
+  const colourRows = mediaOwned ? product.colours.map(() => []) : await colourImageRows(workspaceId, product, imageOf, []);
 
   const input = productInputSchema.safeParse({
     name: mapped.name,
@@ -118,25 +124,91 @@ export async function savePanel(workspaceId: string, productId: string | null, s
       name: colour.name,
       available: save.colours[index]?.available ?? true,
       price: save.colours[index]?.price ?? null,
-      imageId: colourRows[index][0] ?? null,
+      imageId: mediaOwned ? (held.find((row) => row.codeKey === normalizeCode(colour.code))?.imageId ?? null) : (colourRows[index][0] ?? null),
     })),
     related: save.related,
-    mainImageId: product.photos.length ? imageOf(product.photos[0]) : null,
+    mainImageId: mediaOwned ? before.mainImageId : product.photos.length ? imageOf(product.photos[0]) : null,
   });
   if (!input.success) return { ok: false, error: "invalid", detail: input.error.issues[0]?.message ?? "Invalid product" };
 
   const saved = productId ? await updateProduct(workspaceId, productId, input.data) : await createProduct(workspaceId, input.data);
   if (!saved.ok) return saved;
-  await placeImages({
-    workspaceId,
-    productId: saved.product.id,
-    photoRows: product.photos.map((id) => imageOf(id)!),
-    colours: mapped.colours,
-    colourRows,
-    // A picture the form could not show (a card with more than it holds) is not the form's to delete.
-    shown: before ? shownRows(before) : [],
-  });
+  if (mediaOwned) await placeColourExtras(workspaceId, saved.product.id, product, mapped.colours, imageOf);
+  else {
+    await placeImages({
+      workspaceId,
+      productId: saved.product.id,
+      photoRows: product.photos.map((id) => imageOf(id)!),
+      colours: mapped.colours,
+      colourRows,
+      swatchRows: swatchRowsOf(product, imageOf, colourRows),
+      // A picture the form could not show (a card with more than it holds) is not the form's to delete.
+      shown: before ? shownRows(before) : [],
+    });
+  }
+  if (saved.product.status !== "DRAFT") {
+    await adoptImages(workspaceId, saved.product.id);
+    await syncBotImages(workspaceId, saved.product.id);
+  }
   return saved;
+}
+
+type Before = NonNullable<Awaited<ReturnType<typeof readRow>>>;
+
+/**
+ * A colour whose code changed in the form is the same colour: its row takes
+ * the new code before the save, so its media and its picture stay with it
+ * (the save matches colours by code, and would make a new one).
+ */
+async function keepRenamedColours(workspaceId: string, before: Before, colours: PanelSave["form"]["colours"]) {
+  const keys = new Set(before.variants.map((variant) => normalizeCode(variant.code)));
+  for (const colour of colours) {
+    const row = colour.id ? before.variants.find((variant) => shortId(variant.id) === colour.id) : undefined;
+    const codeKey = normalizeCode(colour.code);
+    if (!row || !codeKey || normalizeCode(row.code) === codeKey || keys.has(codeKey)) continue;
+    await prisma.productVariant.updateMany({ where: { id: row.id, workspaceId, productId: before.id }, data: { code: colour.code, codeKey } });
+    keys.delete(normalizeCode(row.code));
+    keys.add(codeKey);
+  }
+}
+
+/**
+ * What the form still says about a colour of a product whose pictures are in
+ * the media section: its hex, its swatch (the chip, never a photo), and the
+ * full photo the colour was picked from when the colour has no photo yet (it
+ * becomes its photo 01 through adoptImages).
+ */
+async function placeColourExtras(
+  workspaceId: string,
+  productId: string,
+  product: PanelSave["form"],
+  colours: ReturnType<typeof mapIntakeProduct>["colours"],
+  imageOf: (publicId: string) => string | null
+) {
+  const rows = await prisma.productVariant.findMany({
+    where: { workspaceId, productId },
+    select: { id: true, codeKey: true, media: { where: { kind: "PHOTO" }, select: { id: true }, take: 1 } },
+  });
+  for (const [index, colour] of colours.entries()) {
+    const own = rows.find((row) => row.codeKey === normalizeCode(colour.code));
+    if (!own) continue;
+    await prisma.productVariant.updateMany({ where: { id: own.id, productId, workspaceId }, data: { hex: colour.hex } });
+    const form = product.colours[index];
+    const swatch = form?.swatch ? imageOf(form.swatch) : null;
+    if (swatch) {
+      // Only a new one (loose): the colour's older swatches go.
+      const moved = await prisma.productImage.updateMany({ where: { id: swatch, workspaceId, productId: null }, data: { productId, variantId: own.id, isSwatch: true } });
+      if (moved.count) {
+        await prisma.productImage.deleteMany({ where: { workspaceId, productId, variantId: own.id, isSwatch: true, media: { is: null }, NOT: { id: swatch } } });
+        // A colour with no photo shows its swatch to the bot until it gets one.
+        await prisma.productVariant.updateMany({ where: { id: own.id, OR: [{ imageId: null }, { image: { isSwatch: true } }] }, data: { imageId: swatch } });
+      }
+    }
+    const first = form?.photos[0] ? imageOf(form.photos[0]) : null;
+    if (first && !own.media.length) {
+      await prisma.productImage.updateMany({ where: { id: first, workspaceId, productId: null }, data: { productId, variantId: own.id } });
+    }
+  }
 }
 
 /** The image rows the form showed for this product. */

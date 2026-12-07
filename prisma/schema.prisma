@@ -1154,12 +1154,16 @@ model ProductImage {
   fileName    String?
   /// A colour's own photo (it stays an ordinary image of the product too). Cleared when the colour goes.
   variantId   String?
+  /// The colour studio's zoomed square: shown as the colour's chip, never as a photo of the media section.
+  isSwatch    Boolean  @default(false)
   createdAt   DateTime @default(now())
 
   product   Product?         @relation("ProductImages", fields: [productId], references: [id], onDelete: Cascade)
   mainOf    Product[]        @relation("ProductMainImage")
   variantOf ProductVariant[] @relation("VariantImage")
   variant   ProductVariant?  @relation("VariantPhotos", fields: [variantId], references: [id], onDelete: SetNull)
+  /// The media file this is the bot's copy of (docs/plan-shop-page.md, phase 1-b).
+  media     ProductMedia?
 
   @@index([workspaceId, productId])
   @@index([variantId])
@@ -1188,10 +1192,14 @@ model ProductMedia {
   crc32       Int?
   /// The name the file had on the phone, a label only.
   fileName    String?
+  /// A photo's copy for the bot and Messenger (1600 px, no EXIF), public by its publicId. The first
+  /// photo of a colour is that colour's picture (`ProductVariant.imageId`), of «عام» the product's.
+  imageId     String?  @unique
   createdAt   DateTime @default(now())
 
   product Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
   variant ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+  image   ProductImage?   @relation(fields: [imageId], references: [id], onDelete: Cascade)
 
   @@index([workspaceId, productId])
   @@index([variantId])

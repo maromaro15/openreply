@@ -23,11 +23,7 @@ const AVL = ["in_stock", "low_stock", "out_of_stock", "on_order"] as const;
 export type SubmitBody = { sendId: string; locale: "ar" | "fr"; products: IntakeProductInput[] };
 
 /** Blob ids the product needs on the server (photos, colour photos, swatches), no repeats. */
-export const neededBlobs = (p: PhoneProduct): string[] => {
-  // A colour with photos is shown by its first photo on the server: its swatch crop is not sent (the hex still is).
-  const swatches = new Set(p.colours.filter((c) => c.photos.length > 0 && c.swatch).map((c) => c.swatch));
-  return [...new Set(blobIdsOf(p))].filter((id) => !swatches.has(id) || p.photos.includes(id));
-};
+export const neededBlobs = (p: PhoneProduct): string[] => [...new Set(blobIdsOf(p))];
 
 /** Blob ids of the product with no server id yet. */
 export const blobsToUpload = (p: PhoneProduct, uploaded: Record<string, string>): string[] =>
@@ -51,10 +47,12 @@ export function buildProductPayload(p: PhoneProduct, uploaded: Record<string, st
     for (let n = 2; usedCodes.has(code.toLowerCase()); n++) code = `${base.slice(0, 36)}-${n}`;
     usedCodes.add(code.toLowerCase());
     return {
+      id: c.id,
       code,
       name: opt(c.name, 80),
       hex: c.hex ? safeHex(c.hex) : undefined,
-      swatch: c.swatch && c.photos.length === 0 ? ref(c.swatch) : undefined,
+      // Kept on the server as the colour's chip only: the bot sends its photos, never the zoomed square.
+      swatch: c.swatch ? ref(c.swatch) : undefined,
       photos: uniq(c.photos.map(ref)).slice(0, limits.photosPerColour),
     };
   });

@@ -16,3 +16,7 @@ Every time the local copy is updated, finish with these steps, in this order:
 # Commit and push
 
 After every successful piece of work, commit and push on your own, without asking, on work branches only (like feature/messenger). For a push or a merge to main, always ask first. Never commit `.env` or tokens.
+
+# Before a new feature
+
+قبل أي ميزة جديدة، دوّر في الكود على واش كاين من قبل يدير نفس الخدمة. ابني عليه ولا بدّلو، وما تزيدش بلاصة ثانية لنفس الحاجة. وإذا لقيت تكرار، قولهولي قبل ما تبني.

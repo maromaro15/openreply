@@ -183,7 +183,8 @@ export async function storeProductImage(
  * null, and the public URL stops working with the row.
  */
 export async function deleteProductImage(workspaceId: string, imageId: string): Promise<boolean> {
-  const deleted = await prisma.productImage.deleteMany({ where: { id: imageId, workspaceId } });
+  // A media file's bot copy goes with its file, from the media section only.
+  const deleted = await prisma.productImage.deleteMany({ where: { id: imageId, workspaceId, media: { is: null } } });
   return deleted.count === 1;
 }
 

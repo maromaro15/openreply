@@ -14,13 +14,13 @@
  */
 import { randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { link, mkdir, open, rename, rm, rmdir, stat, unlink } from "node:fs/promises";
+import { link, mkdir, open, readFile, rename, rm, rmdir, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { crc32 } from "node:zlib";
 import { prisma } from "@/lib/db/client";
 import { readIntEnv } from "@/lib/facebook/env";
-import { cleanFileName } from "./images";
+import { cleanFileName, storeProductImage } from "./images";
 import { fileSafe, zipEnd, zipEntry } from "./intake/client/photo-files";
 
 export const MEDIA_KINDS = ["PHOTO", "INSTALLED", "INSTALL_VIDEO", "DEMO_VIDEO", "LINK"] as const;
@@ -154,6 +154,7 @@ const itemOf = (row: Row): MediaItem => ({
 export async function listMedia(workspaceId: string, productId: string): Promise<{ folder: string; items: MediaItem[] } | null> {
   const product = await prisma.product.findFirst({ where: { id: productId, workspaceId }, select: { id: true, code: true } });
   if (!product) return null;
+  await adoptImages(workspaceId, productId);
   return { folder: productFolder(product), items: (await readRows(workspaceId, productId)).map(itemOf) };
 }
 
@@ -194,7 +195,15 @@ async function shopBytes(workspaceId: string): Promise<number> {
 export async function storeMedia(
   workspaceId: string,
   productId: string,
-  input: { body: ReadableStream<Uint8Array> | null; declaredSize: number; kind: FileKind; variantId: string | null; fileName: string | null }
+  input: {
+    body: ReadableStream<Uint8Array> | null;
+    declaredSize: number;
+    kind: FileKind;
+    variantId: string | null;
+    fileName: string | null;
+    /** An existing picture of the product this file is made from: it is the bot's copy already. */
+    imageId?: string | null;
+  }
 ): Promise<{ ok: true; item: MediaItem } | { ok: false; error: StoreMediaError }> {
   const target = await findTarget(workspaceId, productId, input.variantId);
   if ("error" in target) return { ok: false, error: target.error! };
@@ -269,14 +278,120 @@ export async function storeMedia(
         size,
         crc32: crc | 0,
         fileName: cleanFileName(input.fileName),
+        imageId: input.imageId ?? null,
       },
       include: { variant: { select: { code: true } } },
     });
+    if (!input.imageId && input.kind === "PHOTO") {
+      await makeBotCopy(workspaceId, row).catch((error) => console.error("[media] bot copy failed:", error));
+    }
+    await syncBotImages(workspaceId, productId);
     return { ok: true, item: itemOf(row) };
   } catch (error) {
     await unlink(path.join(root, relative)).catch(() => undefined);
     throw error;
   }
+}
+
+/** Photos bigger than this get no bot copy: decoding one would take too much of a small server. */
+const MAX_COPY_BYTES = 40 * 1024 * 1024;
+
+/**
+ * The bot's copy of a new photo: 1600 px, JPEG, no EXIF (`processIntakeImage`),
+ * public by its publicId so Messenger can fetch it. None for a HEIC the server
+ * cannot decode: the bot takes the next photo.
+ */
+export async function makeBotCopy(workspaceId: string, row: { id: string; productId: string; variantId: string | null; path: string | null; size: number | null; fileName: string | null }) {
+  const full = row.path && absolutePath(row.path);
+  if (!full || (row.size ?? 0) > MAX_COPY_BYTES) return;
+  // Loaded here, not at the top: the workers import this module through products.ts.
+  const { processIntakeImage } = await import("./intake/image");
+  const processed = await processIntakeImage(await readFile(full));
+  if (!processed) return;
+  const stored = await storeProductImage(workspaceId, { bytes: processed.bytes, fileName: row.fileName, productId: row.productId });
+  if (!stored.ok) return;
+  await prisma.productImage.update({ where: { id: stored.image.id }, data: { variantId: row.variantId } });
+  await prisma.productMedia.update({ where: { id: row.id }, data: { imageId: stored.image.id } });
+}
+
+/**
+ * The bot's pictures follow the media section: a colour's picture is the copy
+ * of its photo 01, the product's main picture the copy of «عام»'s photo 01. A
+ * colour without a photo keeps what it has (an old swatch, or nothing), so
+ * nothing the bot sends today stops before a photo replaces it.
+ */
+export async function syncBotImages(workspaceId: string, productId: string): Promise<void> {
+  const photos = await prisma.productMedia.findMany({
+    where: { workspaceId, productId, kind: "PHOTO", imageId: { not: null } },
+    orderBy: [{ seq: "asc" }, { createdAt: "asc" }],
+    select: { variantId: true, imageId: true, image: { select: { variantId: true } } },
+  });
+  const first = new Map<string | null, string>();
+  for (const photo of photos) {
+    const imageId = photo.imageId!;
+    if (!first.has(photo.variantId)) first.set(photo.variantId, imageId);
+    if (photo.image && photo.image.variantId !== photo.variantId) {
+      await prisma.productImage.update({ where: { id: imageId }, data: { variantId: photo.variantId } });
+    }
+  }
+  for (const [variantId, imageId] of first) {
+    const other = { OR: [{ imageId: null }, { imageId: { not: imageId } }] };
+    if (variantId) await prisma.productVariant.updateMany({ where: { id: variantId, productId, ...other }, data: { imageId } });
+    else {
+      await prisma.product.updateMany({
+        where: { id: productId, workspaceId, OR: [{ mainImageId: null }, { mainImageId: { not: imageId } }] },
+        data: { mainImageId: imageId },
+      });
+    }
+  }
+}
+
+/**
+ * Every picture of the product that has no file in the media section gets one,
+ * in its colour, the main pictures first (they stay 01): the old pictures, the
+ * ones a shop owner's link sent once approved, a spreadsheet import's. The
+ * picture itself stays the bot's copy. Swatches are left alone. Runs whenever
+ * the media section is read, so a picture written anywhere else lands here.
+ * Returns how many were added.
+ */
+export async function adoptImages(workspaceId: string, productId: string): Promise<number> {
+  const loose = await prisma.productImage.findMany({
+    where: { workspaceId, productId, isSwatch: false, media: { is: null } },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    select: { id: true, variantId: true, fileName: true, size: true },
+  });
+  if (!loose.length) return 0;
+  const product = await prisma.product.findFirst({
+    where: { id: productId, workspaceId },
+    select: { status: true, mainImageId: true, variants: { select: { id: true, imageId: true } } },
+  });
+  // A draft's pictures are its link's until it is approved (lib/catalog/intake/submit.ts).
+  if (!product || product.status === "DRAFT") return 0;
+  // A picture chosen as a colour's own the old editor's way has no variantId: it is that colour's, unless it is the main one.
+  const colourOf = (image: (typeof loose)[number]) =>
+    image.variantId ?? (image.id === product.mainImageId ? null : (product.variants.find((variant) => variant.imageId === image.id)?.id ?? null));
+  const firsts = new Set([product.mainImageId, ...product.variants.map((variant) => variant.imageId)]);
+  loose.sort((a, b) => Number(firsts.has(b.id)) - Number(firsts.has(a.id)));
+  let added = 0;
+  for (const image of loose) {
+    const row = await prisma.productImage.findUnique({ where: { id: image.id }, select: { data: true } });
+    if (!row) continue;
+    const bytes = Buffer.from(row.data);
+    const stored = await storeMedia(workspaceId, productId, {
+      body: Readable.toWeb(Readable.from([bytes])) as ReadableStream<Uint8Array>,
+      declaredSize: bytes.length,
+      kind: "PHOTO",
+      variantId: colourOf(image),
+      fileName: image.fileName,
+      imageId: image.id,
+    }).catch((error) => {
+      // Two readers at the same moment: the other one took it (imageId is unique).
+      if ((error as { code?: string }).code !== "P2002") console.error("[media] adopting a picture failed:", error);
+      return null;
+    });
+    if (stored?.ok) added += 1;
+  }
+  return added;
 }
 
 /** A link to a video on the internet: http or https only, nothing that runs. */
@@ -332,6 +447,8 @@ export async function deleteMedia(workspaceId: string, id: string): Promise<bool
   if (!row) return false;
   const deleted = await prisma.productMedia.deleteMany({ where: { id, workspaceId } });
   if (deleted.count !== 1) return false;
+  // Its copy goes too: the bot falls back on the next photo (syncBotImages below).
+  if (row.imageId) await prisma.productImage.deleteMany({ where: { id: row.imageId, workspaceId } });
   await removeFiles([row]);
   // The others of its colour and kind close the gap, so 01 stays the main one.
   const rest = await prisma.productMedia.findMany({
@@ -341,6 +458,7 @@ export async function deleteMedia(workspaceId: string, id: string): Promise<bool
   });
   await renumber(rest.map((other) => other.id));
   await syncMediaNames(workspaceId, row.productId);
+  await syncBotImages(workspaceId, row.productId);
   return true;
 }
 
@@ -359,6 +477,7 @@ export async function reorderMedia(workspaceId: string, productId: string, ids: 
   if (group.length !== ids.length || new Set(ids).size !== ids.length || !group.every((row) => ids.includes(row.id))) return false;
   await renumber(ids);
   await syncMediaNames(workspaceId, productId);
+  await syncBotImages(workspaceId, productId);
   return true;
 }
 
@@ -374,6 +493,18 @@ export async function syncMediaNames(workspaceId: string, productId: string): Pr
   const workspace = await prisma.workspace.findUnique({ where: { id: workspaceId }, select: { id: true, name: true } });
   if (!product || !workspace) return;
   const rows = await readRows(workspaceId, productId);
+  // A colour deleted moves its files to «عام», where their numbers may already be taken: 1, 2, 3… again in each group.
+  const next = new Map<string, number>();
+  const fixes: { id: string; seq: number }[] = [];
+  for (const row of rows) {
+    if (row.kind === "LINK") continue;
+    const group = `${row.variantId}|${row.kind}`;
+    const seq = (next.get(group) ?? 0) + 1;
+    next.set(group, seq);
+    if (row.seq !== seq) fixes.push({ id: row.id, seq });
+    row.seq = seq;
+  }
+  if (fixes.length) await prisma.$transaction(fixes.map((fix) => prisma.productMedia.update({ where: { id: fix.id }, data: { seq: fix.seq } })));
   const root = mediaDir();
   const moves = rows
     .filter((row) => row.path && row.mimeType)

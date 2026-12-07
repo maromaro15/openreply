@@ -74,14 +74,14 @@ export const productSelect = {
   sourceRef: true,
   mainImageId: true,
   // Never the bytes.
-  images: { select: { id: true, publicId: true, variantId: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
+  images: { select: { id: true, publicId: true, variantId: true, isSwatch: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
   variants: {
     select: { id: true, code: true, name: true, hex: true, imageId: true },
     orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
   },
 } satisfies Prisma.ProductSelect;
 
-const shortId = (id: string) => createHash("sha256").update(id).digest("hex").slice(0, 8);
+export const shortId = (id: string) => createHash("sha256").update(id).digest("hex").slice(0, 8);
 
 const dimOf = (value: string | null, unit: string | null, fallback: DimUnit): Dim => ({
   value: value ?? "",
@@ -105,7 +105,9 @@ export function cardFromProduct(
   void _ac;
   // A picture chosen as a colour's own (the old editor's way) is that colour's, unless it is the main one.
   const colourImages = new Set(product.variants.flatMap((variant) => (variant.imageId ? [variant.imageId] : [])));
-  const own = product.images.filter((image) => image.variantId === null);
+  // A swatch is the colour's chip, never a photo.
+  const pictures = product.images.filter((image) => !image.isSwatch);
+  const own = pictures.filter((image) => image.variantId === null);
   const main = own.find((image) => image.id === product.mainImageId);
   const photos = [...(main ? [main] : []), ...own.filter((image) => image !== main && !colourImages.has(image.id))];
 
@@ -141,8 +143,8 @@ export function cardFromProduct(
       code: variant.code,
       name: variant.name ?? "",
       hex: /^#[0-9a-f]{6}$/i.test(variant.hex ?? "") ? (variant.hex as string) : "",
-      swatch: "",
-      photos: [...product.images.filter((image) => image.id === variant.imageId), ...product.images.filter((image) => image.variantId === variant.id && image.id !== variant.imageId)]
+      swatch: product.images.findLast((image) => image.isSwatch && image.variantId === variant.id)?.publicId ?? "",
+      photos: [...pictures.filter((image) => image.id === variant.imageId), ...pictures.filter((image) => image.variantId === variant.id && image.id !== variant.imageId)]
         .slice(0, limits.photosPerColour)
         .map((image) => image.publicId),
     })),

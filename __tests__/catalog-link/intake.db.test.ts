@@ -8,7 +8,8 @@
  * points at a disposable database; runs in a schema it drops at the end.
  */
 import { randomBytes } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { Client } from "pg";
 import sharp from "sharp";
@@ -167,6 +168,8 @@ const dashboard = (url: string, init: { method?: string; body?: string; headers?
 
 describe.skipIf(!databaseUrl)("The catalog link on PostgreSQL", () => {
   beforeAll(async () => {
+    // The media files the save writes (pictures adopted into the media section) go to a throwaway folder.
+    process.env.MEDIA_DIR = mkdtempSync(path.join(tmpdir(), "media-test-"));
     process.env.ENCRYPTION_KEY ??= "0123456789abcdef".repeat(4);
     sql = new Client({ connectionString: databaseUrl });
     await sql.connect();

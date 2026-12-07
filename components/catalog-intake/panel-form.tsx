@@ -483,6 +483,8 @@ function Form({ product, form, template, canEdit, top }: Props) {
     }
   }
 
+  // A saved product that is not a draft keeps its pictures in the media section (docs/plan-shop-page.md, phase 1-b).
+  const mediaHome = !!saved && saved.status !== "DRAFT";
   return (
     <div className="ci" dir={dir} lang={lang}>
       <div inert={!!studio}>
@@ -501,7 +503,7 @@ function Form({ product, form, template, canEdit, top }: Props) {
             extra: (
               <>
                 <SideFields side={side} change={(patch) => setSide((current) => ({ ...current, ...patch }))} product={editing} saved={saved} wordsPrice={wordsPrice} template={template} t={t} />
-                {saved && <MediaSection productId={saved.id} colours={saved.variants} canEdit={canEdit} />}
+                {saved && <MediaSection productId={saved.id} colours={saved.variants} canEdit={canEdit} version={saved} />}
                 {problem && (
                   <p className="ci-banner" role="alert" style={{ margin: 0 }}>
                     <Icon name="warn" />
@@ -522,6 +524,7 @@ function Form({ product, form, template, canEdit, top }: Props) {
               </>
             ),
             onDelete: canEdit && saved ? () => void remove() : undefined,
+            mediaHome,
           }}
         />
       </div>
@@ -531,6 +534,7 @@ function Form({ product, form, template, canEdit, top }: Props) {
           product={editing}
           index={studio.index}
           onOpenProduct={nothing}
+          mediaHome={mediaHome}
           onOpenIndex={(index) => setStudio({ index, key: Date.now() })}
           onClose={() => {
             setStudio(null);

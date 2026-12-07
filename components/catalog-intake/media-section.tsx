@@ -47,7 +47,16 @@ function send(url: string, file: File, onProgress: (share: number) => void): Pro
   });
 }
 
-export function MediaSection({ productId, colours, canEdit }: { productId: string; colours: Colour[]; canEdit: boolean }) {
+/**
+ * Opens the media section on a colour (its code; "" for «عام») and scrolls to it: the form's buttons
+ * where the old photo fields were. Waits for the colour studio to close and the editor to settle.
+ */
+export function openMedia(code: string) {
+  setTimeout(() => window.dispatchEvent(new CustomEvent("ci-media-open", { detail: code })), 400);
+}
+
+/** `version`: changes on every save of the product, so the list is read again (pictures moved in, new colours). */
+export function MediaSection({ productId, colours, canEdit, version }: { productId: string; colours: Colour[]; canEdit: boolean; version?: unknown }) {
   const [items, setItems] = useState<MediaItem[] | null>(null);
   const [colour, setColour] = useState("");
   const [progress, setProgress] = useState<{ done: number; total: number; share: number } | null>(null);
@@ -68,7 +77,23 @@ export function MediaSection({ productId, colours, canEdit }: { productId: strin
   );
   useEffect(() => {
     void reload();
-  }, [reload]);
+  }, [reload, version]);
+
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const onOpen = (event: Event) => {
+      const code = (event as CustomEvent<string>).detail;
+      const found = code ? colours.find((c) => c.code.trim().toLowerCase() === code.toLowerCase()) : null;
+      if (code && !found) setProblem("هاد اللون مازال ما تحفظش. اضغط «حفظ التغييرات» باش يبان هنا.");
+      else {
+        setProblem(null);
+        setColour(found?.id ?? "");
+      }
+      root.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+    window.addEventListener("ci-media-open", onOpen);
+    return () => window.removeEventListener("ci-media-open", onOpen);
+  }, [colours]);
 
   const colourLabel = (id: string | null) => {
     const found = colours.find((c) => c.id === id);
@@ -133,7 +158,7 @@ export function MediaSection({ productId, colours, canEdit }: { productId: strin
   }
 
   return (
-    <div className="ci-extra ci-media" dir="rtl" lang="ar">
+    <div className="ci-extra ci-media" dir="rtl" lang="ar" ref={root}>
       <div className="ci-extrah">
         <span className="ci-eyebrow">الميديا</span>
         <h3>صور وفيديوهات المنتوج</h3>

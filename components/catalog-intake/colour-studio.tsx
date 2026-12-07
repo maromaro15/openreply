@@ -12,7 +12,8 @@ import type { PhoneProduct } from "@/lib/catalog/intake/client/types";
 import { INTAKE_LIMITS } from "@/lib/catalog/intake/schema";
 import { useForm } from "./form-context";
 import { Icon } from "./icons";
-import { PhotoGrid, usePhotoUrl } from "./photos";
+import { openMedia } from "./media-section";
+import { PhotoGrid, usePhotoAdder, usePhotoUrl } from "./photos";
 import { productGallery } from "@/lib/catalog/intake/client/photo-files";
 import { Sheet } from "./sheet";
 
@@ -38,6 +39,7 @@ export function ColourStudio({
   onClose,
   onOpenIndex,
   onOpenProduct,
+  mediaHome = false,
 }: {
   product: PhoneProduct;
   index: number;
@@ -45,6 +47,8 @@ export function ColourStudio({
   onOpenIndex: (i: number) => void;
   /** Leaves this colour and opens another product: the one that already holds the code. */
   onOpenProduct: (id: string) => void;
+  /** The colour's photos live in the media section (dashboard): a button leads there instead of the grid. */
+  mediaHome?: boolean;
 }) {
   const { t, lang, store, toast } = useForm();
   const [d, setD] = useState<ColourDraft>(() => draftOf(product.colours, index));
@@ -59,6 +63,9 @@ export function ColourStudio({
   const [previewUrl, setPreviewUrl] = useState<string>("");
   const [sug, setSug] = useState("");
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  // The photo the colour is being picked from: it becomes the colour's first photo when it has none.
+  const sourceFile = useRef<File | null>(null);
+  const addPhotos = usePhotoAdder();
   const wrapRef = useRef<HTMLDivElement>(null);
   const isNew = d.index < 0;
   const codes = product.colours.map((c) => c.code);
@@ -118,6 +125,7 @@ export function ColourStudio({
     if (!file) return;
     try {
       const s = await loadForSampling(file);
+      sourceFile.current = file;
       setSampler(s);
       setTaps([]);
       setView("photo");
@@ -154,6 +162,13 @@ export function ColourStudio({
     setD((cur) => ({ ...cur, hex: a.hex, swatch: id, removed: cur.swatch ? [...cur.removed, cur.swatch] : cur.removed, name: cur.name.trim() ? cur.name : sug }));
     setSug(sug);
     setView("card");
+    // The whole photo is kept too, once, as the colour's main photo: the bot sends it, never the zoomed square.
+    const file = sourceFile.current;
+    if (file && !d.photos.length) {
+      sourceFile.current = null;
+      const got = await addPhotos([file], 1, INTAKE_LIMITS.photosPerColour);
+      if (got.length) setD((cur) => (cur.photos.length ? cur : { ...cur, photos: got }));
+    }
   };
 
   const pickHex = (hex: string) => {
@@ -446,15 +461,33 @@ export function ColourStudio({
           <div className="ci-lbl" id="ci-sph">
             {t("st.photos")} <span className="ci-st ci-st-opt">{t("optional")}</span>
           </div>
-          <p className="ci-hint">{t("st.photosHint")}</p>
-          <PhotoGrid
-            ids={d.photos}
-            max={INTAKE_LIMITS.photosPerColour}
-            showMain={false}
-            gallery={productGallery(product)}
-            onAdd={(got) => setD((cur) => ({ ...cur, photos: [...cur.photos, ...got].slice(0, INTAKE_LIMITS.photosPerColour) }))}
-            onRemove={(i) => setD((cur) => ({ ...cur, photos: cur.photos.filter((_, j) => j !== i), removed: [...cur.removed, cur.photos[i]] }))}
-          />
+          {mediaHome ? (
+            <>
+              <p className="ci-hint">{t("st.inMedia")}</p>
+              <button
+                type="button"
+                className="ci-btn ci-sm"
+                onClick={() => {
+                  done();
+                  openMedia(d.code.trim());
+                }}
+              >
+                {t("st.toMedia")}
+              </button>
+            </>
+          ) : (
+            <>
+              <p className="ci-hint">{t("st.photosHint")}</p>
+              <PhotoGrid
+                ids={d.photos}
+                max={INTAKE_LIMITS.photosPerColour}
+                showMain={false}
+                gallery={productGallery(product)}
+                onAdd={(got) => setD((cur) => ({ ...cur, photos: [...cur.photos, ...got].slice(0, INTAKE_LIMITS.photosPerColour) }))}
+                onRemove={(i) => setD((cur) => ({ ...cur, photos: cur.photos.filter((_, j) => j !== i), removed: [...cur.removed, cur.photos[i]] }))}
+              />
+            </>
+          )}
         </div>
       </div>
       <footer className="ci-sf">

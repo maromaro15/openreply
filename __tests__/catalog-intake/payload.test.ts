@@ -62,13 +62,13 @@ describe("payload", () => {
     expect(p.heat).toBeUndefined();
     expect(p.colours.map((c) => c.code)).toEqual(["88021", "88021-2"]); // the one with neither code nor name is left out
     expect(p.colours[0]).toMatchObject({ hex: "#d6c3a3", photos: [pid("c")] });
-    expect(p.colours[0].swatch).toBeUndefined(); // it has a photo
+    expect(p.colours[0].swatch).toBe(pid("d")); // kept as the colour's chip, even with a photo
     expect(p.singleColour).toBe(false);
   });
 
   it("refuses to build while a photo has no server id", () => {
     const p = full();
-    expect(blobsToUpload(p, { b1: pid("a") }).sort()).toEqual(["b2", "b3"]);
+    expect(blobsToUpload(p, { b1: pid("a") }).sort()).toEqual(["b2", "b3", "w1"]);
     expect(buildProductPayload(p, { b1: pid("a") })).toBeNull();
     expect(buildSubmitBody([p], { b1: pid("a") }, "send12345", "ar")).toBeNull();
   });
@@ -119,7 +119,7 @@ describe("payload", () => {
 });
 
 describe("colour swatch", () => {
-  it("is not uploaded or sent when the colour has photos; the hex still is", () => {
+  it("is uploaded and sent even when the colour has photos (the chip; the bot sends the photos)", () => {
     const p: PhoneProduct = {
       ...blankProduct("abcd1234", 1),
       name: "A",
@@ -129,9 +129,9 @@ describe("colour swatch", () => {
         { id: "2", code: "2", name: "", hex: "#112233", swatch: "w2", photos: [] },
       ],
     };
-    expect(blobsToUpload(p, {}).sort()).toEqual(["b1", "b3", "w2"]);
-    const out = buildProductPayload(p, { b1: pid("a"), b3: pid("c"), w2: pid("e") });
-    expect(out?.colours?.[0]).toMatchObject({ hex: "#aabbcc", swatch: undefined, photos: [pid("c")] });
+    expect(blobsToUpload(p, {}).sort()).toEqual(["b1", "b3", "w1", "w2"]);
+    const out = buildProductPayload(p, { b1: pid("a"), b3: pid("c"), w1: pid("d"), w2: pid("e") });
+    expect(out?.colours?.[0]).toMatchObject({ hex: "#aabbcc", swatch: pid("d"), photos: [pid("c")] });
     expect(out?.colours?.[1].swatch).toBe(pid("e"));
   });
 });

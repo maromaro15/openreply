@@ -140,6 +140,8 @@ const colourSchema = (limits: FormLimits) =>
       .optional(),
     /** A crop of the photo around the picked point. */
     swatch: photoRefSchema.optional(),
+    /** The form's id of the colour: in the dashboard, a colour whose code changed is still the same colour. */
+    id: z.string().max(40).optional(),
     photos: z.array(photoRefSchema).max(limits.photosPerColour).default([]),
   });
 

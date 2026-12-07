@@ -14,6 +14,7 @@ import { DimField, FieldCard, Hint, Label, NumberField, SelectField, Seg, TextFi
 import { useForm } from "./form-context";
 import type { MessageKey, OptionField } from "./i18n";
 import { Icon } from "./icons";
+import { openMedia } from "./media-section";
 import { PhotoGrid, PhotoThumb } from "./photos";
 import { metaLine, StatusTag } from "./product-list";
 import { Sheet } from "./sheet";
@@ -66,7 +67,8 @@ export function ProductEditor({
   onOpen: (id: string) => void;
   onOpenStudio: (index: number) => void;
   /** Opened from the dashboard: what it shows above and under the form's own fields, its own buttons, and how it deletes. */
-  panel?: { top?: ReactNode; extra: ReactNode; footer: ReactNode; onDelete?: () => void };
+  /** `mediaHome`: the product's pictures live in the media section below the form (docs/plan-shop-page.md, phase 1-b). */
+  panel?: { top?: ReactNode; extra: ReactNode; footer: ReactNode; onDelete?: () => void; mediaHome?: boolean };
 }) {
   const { t, opt, store, shared, toast, limits } = useForm();
   const [sure, setSure] = useState(false);
@@ -278,15 +280,26 @@ export function ProductEditor({
             </FieldCard>
 
             <FieldCard icon="camera" label={t("f.photos")} mark={mark(p, "photos")} labelId="ci-l-photos">
-              <Hint>{t(limits.photosPerProduct > 10 ? "f.photos.hintMany" : "f.photos.hint", { max: limits.photosPerProduct })}</Hint>
-              <PhotoGrid
-                ids={p.photos}
-                max={limits.photosPerProduct}
-                showMain
-                gallery={productGallery(p)}
-                onAdd={(got) => store.update((s) => updateProduct(s, p.id, { photos: [...(s.items.find((x) => x.id === p.id)?.photos ?? []), ...got].slice(0, limits.photosPerProduct) }))}
-                onRemove={removePhoto}
-              />
+              {panel?.mediaHome ? (
+                <>
+                  <Hint>{t("f.photos.inMedia")}</Hint>
+                  <button type="button" className="ci-btn ci-sm" onClick={() => openMedia("")}>
+                    {t("f.photos.toMedia")}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <Hint>{t(limits.photosPerProduct > 10 ? "f.photos.hintMany" : "f.photos.hint", { max: limits.photosPerProduct })}</Hint>
+                  <PhotoGrid
+                    ids={p.photos}
+                    max={limits.photosPerProduct}
+                    showMain
+                    gallery={productGallery(p)}
+                    onAdd={(got) => store.update((s) => updateProduct(s, p.id, { photos: [...(s.items.find((x) => x.id === p.id)?.photos ?? []), ...got].slice(0, limits.photosPerProduct) }))}
+                    onRemove={removePhoto}
+                  />
+                </>
+              )}
             </FieldCard>
 
             <FieldCard icon="cash" label={t("f.price")} mark={mark(p, "price", "priceUnit")} labelId="ci-l-price">

@@ -47,6 +47,7 @@ const NEW_TABLES = [
   "Product",
   "ProductAttribute",
   "ProductImage",
+  "ProductMedia",
   "ProductRelation",
   "ProductVariant",
   // Phase 14: filling the catalog and the knowledge base.

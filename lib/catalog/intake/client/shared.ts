@@ -29,8 +29,7 @@ export function toWire(p: PhoneProduct, uploaded: Record<string, string>): CardD
     photos: card.photos.map(ref),
     colours: card.colours.map((c) => ({
       ...c,
-      // As in a send: a colour with photos is shown by its first photo, its crop stays on the phone.
-      swatch: c.swatch && c.photos.length === 0 ? ref(c.swatch) : "",
+      swatch: c.swatch ? ref(c.swatch) : "",
       photos: c.photos.map(ref),
     })),
   };

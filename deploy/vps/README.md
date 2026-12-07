@@ -61,6 +61,17 @@ docker compose start app worker facebook-worker cron
 Redis holds only queued jobs; it is kept on disk (`appendonly`) but is not part
 of the backup.
 
+The products' media files (photos and videos) are saved by the same run, as a
+snapshot of hard links: `backups/media-YYYYMMDDTHHMMSSZ/`, laid out like the
+media folder. A file unchanged since an earlier night takes no new space. Put
+back one file, or all of them, from the snapshot of the same night as the dump:
+
+```
+MEDIA=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app/data/media"}}{{.Source}}{{end}}{{end}}' "$(docker compose ps -q app)")
+cp -a "backups/media-YYYYMMDDTHHMMSSZ/<shop>/<product>/<file>" "$MEDIA/<shop>/<product>/"   # one file
+cp -a backups/media-YYYYMMDDTHHMMSSZ/. "$MEDIA/"                                          # all of them
+```
+
 ## Notes
 
 - The app and Instagram worker use the repo's root `Dockerfile` (Node 20, root

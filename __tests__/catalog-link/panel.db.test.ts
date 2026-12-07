@@ -7,7 +7,8 @@
  * schema it drops at the end.
  */
 import { randomBytes } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { Client } from "pg";
 import sharp from "sharp";
@@ -108,6 +109,8 @@ const idOf = (saved: Awaited<ReturnType<typeof savePanel>>) => {
 
 describe.skipIf(!databaseUrl)("The catalog form in the dashboard, on PostgreSQL", () => {
   beforeAll(async () => {
+    // The media files the save writes (pictures adopted into the media section) go to a throwaway folder.
+    process.env.MEDIA_DIR = mkdtempSync(path.join(tmpdir(), "media-test-"));
     sql = new Client({ connectionString: databaseUrl });
     await sql.connect();
     await sql.query(`CREATE SCHEMA "${schema}"`);
@@ -305,7 +308,7 @@ describe.skipIf(!databaseUrl)("The catalog form in the dashboard, on PostgreSQL"
     expect(await said(id)).toBe(description);
   });
 
-  it("removes only the pictures taken out in the form, and never one the form could not show", async () => {
+  it("leaves the pictures of a saved card to the media section: the form removes none, and each one has its media file", async () => {
     const colourPhotos = await Promise.all(Array.from({ length: PANEL_LIMITS.photosPerColour + 2 }, (_, index) => photo(`#0000${(index + 16).toString(16)}`)));
     const [p1, p2] = [await photo("#a1a1a1"), await photo("#b2b2b2")];
     const id = idOf(
@@ -314,17 +317,18 @@ describe.skipIf(!databaseUrl)("The catalog form in the dashboard, on PostgreSQL"
     // Two more pictures of the colour than the form holds (an import, the old editor).
     const colour = (await row(id)).variants[0].id;
     await state.db.productImage.updateMany({ where: { publicId: { in: colourPhotos.slice(-2) } }, data: { productId: id, variantId: colour } });
-    const hidden = (await state.db.productImage.findMany({ where: { publicId: { in: colourPhotos.slice(-2) } }, select: { id: true } })).map((image) => image.id);
 
     const { form } = await open(id);
-    expect(form.card.colours[0].photos).toHaveLength(PANEL_LIMITS.photosPerColour);
-    // The second product photo and the colour's first photo are taken out.
+    // The second product photo and the colour's first photo are taken out in the old fields: nothing is deleted.
     await press(id, { photos: [p1], colours: [{ ...form.card.colours[0], photos: form.card.colours[0].photos.slice(1) }] });
-    const left = (await row(id)).images;
-    expect(left.map((image) => image.publicId)).not.toContain(p2);
-    expect(left.map((image) => image.publicId)).not.toContain(form.card.colours[0].photos[0]);
-    expect(left).toHaveLength(1 + (PANEL_LIMITS.photosPerColour - 1) + 2);
-    for (const image of hidden) expect(left.find((kept) => kept.id === image)?.variantId).toBe(colour);
+    const left = await state.db.productImage.findMany({ where: { productId: id }, include: { media: true } });
+    expect(left).toHaveLength(2 + PANEL_LIMITS.photosPerColour + 2);
+    expect(left.every((image) => image.media?.kind === "PHOTO")).toBe(true);
+    expect(left.filter((image) => image.variantId === colour)).toHaveLength(PANEL_LIMITS.photosPerColour + 2);
+    // The bot still sends the first ones: the product's first photo, the colour's first photo.
+    const saved = await row(id);
+    expect(left.find((image) => image.id === saved.mainImageId)?.publicId).toBe(p1);
+    expect(left.find((image) => image.id === saved.variants[0].imageId)?.publicId).toBe(colourPhotos[0]);
   });
 
   it("saves the status, the code, the attributes, the alternatives and a colour's own price beside the form", async () => {
