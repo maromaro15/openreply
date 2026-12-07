@@ -79,6 +79,17 @@ export async function loadActionProducts(workspaceId: string): Promise<ActionPro
         const text = typeof value === "boolean" ? (value ? "✓" : "✗") : String(value);
         return `${attribute.label}: ${text}${attribute.unit && typeof value === "number" ? ` ${attribute.unit}` : ""}`;
       });
+    const photos = (product.media ?? []).flatMap((media) =>
+      media.image ? [{ variantCode: media.variant?.code ?? null, kind: media.kind as PhotoKind, seq: media.seq, imagePath: publicImagePath(media.image.publicId) }] : []
+    );
+    const variants = product.variants.map((variant) => ({
+      code: variant.code,
+      name: variant.name,
+      available: variant.available,
+      imagePath: variant.image ? publicImagePath(variant.image.publicId) : null,
+    }));
+    // No main picture: the product's first photo, else a colour's (its «this or that?» card needs one).
+    const firstPhoto = photos.find((photo) => photo.kind === "PHOTO" && !photo.variantCode) ?? photos.find((photo) => photo.kind === "PHOTO");
     return {
       id: product.id,
       name: product.name,
@@ -86,17 +97,12 @@ export async function loadActionProducts(workspaceId: string): Promise<ActionPro
       price: product.price,
       available: product.available,
       landingUrl: product.landingUrl,
-      imagePath: product.mainImage ? publicImagePath(product.mainImage.publicId) : null,
+      imagePath: product.mainImage
+        ? publicImagePath(product.mainImage.publicId)
+        : (firstPhoto?.imagePath ?? variants.find((variant) => variant.imagePath)?.imagePath ?? null),
       highlights,
-      variants: product.variants.map((variant) => ({
-        code: variant.code,
-        name: variant.name,
-        available: variant.available,
-        imagePath: variant.image ? publicImagePath(variant.image.publicId) : null,
-      })),
-      photos: (product.media ?? []).flatMap((media) =>
-        media.image ? [{ variantCode: media.variant?.code ?? null, kind: media.kind as PhotoKind, seq: media.seq, imagePath: publicImagePath(media.image.publicId) }] : []
-      ),
+      variants,
+      photos,
     };
   });
 }

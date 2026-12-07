@@ -49,6 +49,17 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("the bot's pictures", () => {
+  it("a product without a main picture is shown by its first photo, else a colour's", async () => {
+    const media = (code: string | null, kind: string, seq: number, id: string) => ({ kind, seq, variant: code ? { code } : null, image: { publicId: id.repeat(32) } });
+    db.product.findMany.mockResolvedValue([
+      { ...PRODUCT, id: "a", mainImage: null, media: [media("12-04", "PHOTO", 1, "G"), media(null, "INSTALLED", 1, "J"), media(null, "PHOTO", 1, "P")] },
+      { ...PRODUCT, id: "b", mainImage: null, media: [] },
+    ]);
+    const [withPhoto, withColour] = await loadActionProducts("ws_a");
+    expect(withPhoto.imagePath).toBe(`/api/public/media/${"P".repeat(32)}`);
+    expect(withColour.imagePath).toBe(`/api/public/media/${"G".repeat(32)}`);
+  });
+
   it("sends the colours as cards with «نحب هذا», tracked for the inbox and the echo", async () => {
     const result = await sendBotActions(conversation, [{ type: "send_colours", product: "wp 12", colours: ["12-04", "12 01"] }]);
     expect(result).toEqual({ sent: 1, dropped: 0 });
