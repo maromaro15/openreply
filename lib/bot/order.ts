@@ -351,6 +351,11 @@ const WILAYAS: Wilaya[] = WILAYA_TABLE.map(([number, french, arabic]) => ({
   arabic,
 }));
 
+/** The 58 wilayas, by number: "19 - Sétif" and «سطيف». */
+export function wilayaList(): readonly { number: number; name: string; arabic: string }[] {
+  return WILAYAS;
+}
+
 /** Words around a place name that are not part of it: "wilaya de", "ولاية", "f wahran", "من وهران". */
 const PLACE_FILLERS = new Set(
   [

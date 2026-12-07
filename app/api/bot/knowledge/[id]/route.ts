@@ -12,9 +12,9 @@ export async function PATCH(request: NextRequest, { params }: RouteProps) {
   const parsed = knowledgePatchSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return jsonError(400, parsed.error.issues[0]?.message ?? "Invalid entry");
   if (Object.keys(parsed.data).length === 0) return jsonError(400, "Nothing to change.");
-  if (!(await updateKnowledgeEntry(context.workspaceId, (await params).id, parsed.data))) {
-    return jsonError(404, "Entry not found.");
-  }
+  const updated = await updateKnowledgeEntry(context.workspaceId, (await params).id, parsed.data);
+  if (updated === "invalid") return jsonError(400, "A branch needs its address and wilaya; an entry needs its title.");
+  if (!updated) return jsonError(404, "Entry not found.");
   return NextResponse.json({ success: true });
 }
 

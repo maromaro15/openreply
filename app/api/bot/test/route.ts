@@ -3,6 +3,7 @@ import { z } from "zod";
 import { jsonError, requireWorkspace } from "@/lib/agency/http";
 import { colourReply, photoWords, planActions, sentPictureKeys, sentText, speaksOfColours, type ActionPlan } from "@/lib/bot/actions";
 import { answerCustomer } from "@/lib/bot/answer";
+import { asksLocation, branchesOf, locationAnswers, pictureActions, planLocation, withLocation } from "@/lib/bot/branches";
 import { handoffText, SYSTEM_REASONS, type BotDecision } from "@/lib/bot/classify";
 import { getBotMaxFullCards } from "@/lib/ai/env";
 import { getBotSettings, listKnowledge } from "@/lib/bot/knowledge";
@@ -130,10 +131,26 @@ export async function POST(request: NextRequest) {
     orderReady && answer.decision.kind === "handoff" && answer.decision.source !== "model"
       ? { kind: "handoff" as const, category: "ORDER_READY" as const, reason: readyReason, source: "system" as const }
       : answer.decision;
+  // "Where are you?": the shop's branch, as on Messenger (lib/bot/branches.ts).
+  const location = planLocation({
+    branches: branchesOf(knowledge),
+    customerText: parsed.data.message,
+    pageTexts: parsed.data.history.filter((line) => line.from === "page").map((line) => line.text),
+    modelAsked: asksLocation(answer.actions),
+    wilayaHints: [typeof answer.order?.wilaya === "string" ? answer.order.wilaya : null, previousDraft?.values.WILAYA],
+  });
+  let locationLines: string[] | null = null;
+  if (location && locationAnswers(decision)) {
+    const [first, ...rest] = withLocation(decision.kind === "reply" ? decision.text : null, location, asksLocation(answer.actions));
+    decision = { kind: "reply", text: first };
+    locationLines = rest;
+  }
+  // As on Messenger: a turn with the address sends no pictures.
+  const actions = locationLines ? [] : pictureActions(answer.actions);
   // The pictures it would send after its words, checked against the catalog as on Messenger:
   // the ones the model asked for, or the models to choose from, each with its size and price.
   const choices = answer.measured?.kind === "choose" ? answer.measured.productIds : [];
-  const speaks = decision.kind === "reply" && speaksOfColours(decision.text, answer.actions);
+  const speaks = decision.kind === "reply" && speaksOfColours(decision.text, actions);
   const actionProducts = speaks || (decision.kind === "reply" && choices.length > 0) ? await loadActionProducts(context.workspaceId) : [];
   // What this test conversation already sent, from the lines the browser keeps, as Messenger reads its rows.
   const sent = sentPictureKeys(
@@ -155,14 +172,14 @@ export async function POST(request: NextRequest) {
         },
       ].filter((plan) => plan.cards.length > 0)
     : actionProducts.length
-      ? planActions(answer.actions, actionProducts, cards.map((card) => card.id), sent).plans
+      ? planActions(actions, actionProducts, cards.map((card) => card.id), sent).plans
       : [];
   // As on Messenger: every colour in writing with its code, the pictures, and the code's own questions.
   if (decision.kind === "reply" && speaks) {
     decision = {
       ...decision,
       text: colourReply(decision.text, {
-        actions: answer.actions,
+        actions,
         products: actionProducts,
         plans,
         preferred: cards.map((card) => card.id),
@@ -203,6 +220,8 @@ export async function POST(request: NextRequest) {
       orderLines: order ? orderSummary(order, settings.orderFields).map(({ field, value }) => ({ field, value })) : [],
       orderReady: orderReady ? { reason: readyReason } : null,
       pictures,
+      /** The address, map, video and friendly line after the reply, each its own message, as on Messenger. */
+      location: locationLines,
       attempts: answer.attempts,
       /** What the calculator made of the buyer's sizes, when the model read some. */
       measured: answer.measured ?? null,

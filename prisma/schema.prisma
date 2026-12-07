@@ -879,6 +879,8 @@ enum KnowledgeEntryKind {
   FAQ
   RULE
   INFO
+  /// One of the shop's branches: where customers come (title: its name, content: its address).
+  BRANCH
 }
 
 model KnowledgeEntry {
@@ -892,6 +894,17 @@ model KnowledgeEntry {
   price       String?
   isActive    Boolean            @default(true)
   sortOrder   Int                @default(0)
+  /// A branch's wilaya (1-58, law 19-12 numbering), to send a customer the nearest one.
+  wilaya      Int?
+  /// A branch's town, when it is not the wilaya's capital («العلمة»).
+  city        String?
+  /// A branch's Google Maps link.
+  mapsUrl     String?
+  /// A branch's "how to reach us" video (a Facebook reel), sent as a link.
+  videoUrl    String?
+  /// A branch's position, to find the nearest one; else its wilaya's centre.
+  latitude    Float?
+  longitude   Float?
   createdAt   DateTime           @default(now())
   updatedAt   DateTime           @updatedAt
 

@@ -8,6 +8,7 @@ import {
   listKnowledge,
   MAX_KNOWLEDGE_ENTRIES,
 } from "@/lib/bot/knowledge";
+import { wilayaList } from "@/lib/bot/order";
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +22,8 @@ export async function GET(request: NextRequest) {
     data: {
       role: context.role,
       entries,
+      /** For the branches' form: the client cannot import lib/bot/order. */
+      wilayas: wilayaList().map(({ number, arabic }) => ({ number, arabic })),
       size: { chars: formatKnowledgeBase(entries).length, warnAt: KNOWLEDGE_WARN_CHARS },
     },
   });

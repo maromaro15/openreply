@@ -513,6 +513,57 @@ describe("handing the conversation to a person", () => {
   });
 });
 
+describe("«where are you?»: the shop's branch, never a person", () => {
+  const BRANCH = {
+    id: "b1", kind: "BRANCH", title: "العلمة", content: "حي الهواري بومدين، العلمة، سطيف", price: null, isActive: true,
+    wilaya: 19, city: "العلمة", mapsUrl: "https://maps.app.goo.gl/x", videoUrl: "https://www.facebook.com/share/r/y/",
+    latitude: null, longitude: null, sortOrder: 0, createdAt: NOW,
+  };
+  const LINES = [
+    "📍 العنوان: حي الهواري بومدين، العلمة، سطيف",
+    "🗺️ الموقع في Google Maps:\nhttps://maps.app.goo.gl/x",
+    "🎥 فيديو كيفاش توصل للمحل:\nhttps://www.facebook.com/share/r/y/",
+    "مرحبا بيك في أي وقت 🙏 تحتاج حاجة أخرى؟",
+  ];
+
+  beforeEach(() => {
+    db.knowledgeEntry.findMany.mockResolvedValue([BRANCH]);
+    s.pending = [inbound("m_in_1", { text: "salam" }), inbound("m_in_2", { text: "وين راكم؟" })];
+    s.history = [...s.pending].reverse();
+  });
+
+  it("the address, the map, the video and a friendly line, in that order, even when the model would hand off", async () => {
+    modelSays({ handoff: true, category: "NOT_IN_KB", reason: "العنوان", reply: "" });
+    await expect(processBotReplyJob(job())).resolves.toBe("replied");
+    expect(graph.sendMessage.mock.calls.map((call) => call[2].text)).toEqual(LINES);
+    expect(db.facebookConversation.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ mode: "HUMAN" }) }));
+    expect(db.facebookConversationEvent.create).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ type: "HANDOFF" }) }));
+  });
+
+  it("the model's answer to the rest of the message first, when it asked for the address itself", async () => {
+    modelSays({ handoff: false, category: "NONE", reason: "", reply: "أهلا بيك خويا 😊", actions: [{ type: "send_location", product: "", colours: [] }] });
+    await processBotReplyJob(job());
+    expect(graph.sendMessage.mock.calls.map((call) => call[2].text)).toEqual(["أهلا بيك خويا 😊", ...LINES]);
+  });
+
+  it("sent already in the conversation: not again on the model's own idea", async () => {
+    s.pending = [inbound("m_in_2", { text: "مليح يعطيك الصحة" })];
+    s.history = [
+      s.pending[0],
+      ...LINES.map((text, index) => ({ ...inbound(`m_out_${index}`, { text }), direction: "OUTBOUND", author: "BOT", sendStatus: "SENT" })).reverse(),
+      inbound("m_in_1", { text: "وين راكم؟" }),
+    ];
+    modelSays({ handoff: false, category: "NONE", reason: "", reply: "بالسلامة 🙏", actions: [{ type: "send_location", product: "", colours: [] }] });
+    await processBotReplyJob(job());
+    expect(graph.sendMessage.mock.calls.map((call) => call[2].text)).toEqual(["بالسلامة 🙏"]);
+  });
+
+  it("a complaint still goes to a person", async () => {
+    modelSays({ handoff: true, category: "COMPLAINT", reason: "طلبية ناقصة", reply: "" });
+    await expect(processBotReplyJob(job())).resolves.toBe("handed_off");
+  });
+});
+
 describe("when the send fails", () => {
   it("an unconfirmed send is kept UNCONFIRMED and never retried", async () => {
     graph.sendMessage.mockRejectedValue(new FacebookApiError("socket hang up", "ambiguous"));

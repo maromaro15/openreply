@@ -17,7 +17,8 @@ import type { FbI18n, FbStaticKey } from "@/lib/facebook/i18n";
 import { useFbI18n } from "@/lib/facebook/i18n/client";
 
 /** Products are cards of the catalog (/facebook/products): the knowledge base has no tab for them. */
-type Kind = "DELIVERY" | "FAQ" | "RULE" | "INFO";
+type Kind = "DELIVERY" | "FAQ" | "RULE" | "INFO" | "BRANCH";
+type Wilaya = { number: number; arabic: string };
 type Tab = "settings" | "persona" | Kind | "answers" | "fill" | "test";
 
 type Entry = {
@@ -27,6 +28,12 @@ type Entry = {
   content: string;
   price: string | null;
   isActive: boolean;
+  wilaya: number | null;
+  city: string | null;
+  mapsUrl: string | null;
+  videoUrl: string | null;
+  latitude: number | null;
+  longitude: number | null;
 };
 
 type Settings = {
@@ -58,7 +65,7 @@ type Fields = {
   active: FbStaticKey;
 };
 
-const KINDS: Kind[] = ["DELIVERY", "FAQ", "RULE", "INFO"];
+const KINDS: Kind[] = ["DELIVERY", "FAQ", "RULE", "INFO", "BRANCH"];
 
 const FIELDS: Record<Kind, Fields> = {
   DELIVERY: {
@@ -86,9 +93,17 @@ const FIELDS: Record<Kind, Fields> = {
   },
   INFO: {
     tab: "Information",
-    help: "Address, opening hours, payment methods, phone number…",
-    title: "Label (address, opening hours, payment…)",
+    help: "Opening hours, payment methods, phone number… The shop's address goes in «Branches».",
+    title: "Label (opening hours, payment…)",
     content: "Value",
+    contentRequired: true,
+    active: "Used by the bot",
+  },
+  BRANCH: {
+    tab: "Branches",
+    help: "Your shops, where customers come. The bot answers «where are you?» with the nearest one: its address, its Google Maps link and its directions video.",
+    title: "Branch name (optional)",
+    content: "Address",
     contentRequired: true,
     active: "Used by the bot",
   },
@@ -97,8 +112,50 @@ const FIELDS: Record<Kind, Fields> = {
 const inputClass =
   "block w-full rounded border border-border bg-surface px-3 py-2 text-sm text-foreground disabled:opacity-60";
 
-type Draft = { title: string; content: string; price: string; isActive: boolean };
-const EMPTY_DRAFT: Draft = { title: "", content: "", price: "", isActive: true };
+type Draft = {
+  title: string;
+  content: string;
+  price: string;
+  isActive: boolean;
+  /** A branch's: the wilaya's number, its city, its links and coordinates, as typed. */
+  wilaya: string;
+  city: string;
+  mapsUrl: string;
+  videoUrl: string;
+  latitude: string;
+  longitude: string;
+};
+const EMPTY_DRAFT: Draft = { title: "", content: "", price: "", isActive: true, wilaya: "", city: "", mapsUrl: "", videoUrl: "", latitude: "", longitude: "" };
+
+const draftOf = (entry: Entry): Draft => ({
+  title: entry.title,
+  content: entry.content,
+  price: entry.price ?? "",
+  isActive: entry.isActive,
+  wilaya: entry.wilaya ? String(entry.wilaya) : "",
+  city: entry.city ?? "",
+  mapsUrl: entry.mapsUrl ?? "",
+  videoUrl: entry.videoUrl ?? "",
+  latitude: entry.latitude === null ? "" : String(entry.latitude),
+  longitude: entry.longitude === null ? "" : String(entry.longitude),
+});
+
+const coordinate = (text: string) => (text.trim() ? Number(text.trim().replace(",", ".")) : null);
+
+/** What the API receives: the branch fields only for a branch. */
+function entryBody(kind: Kind, draft: Draft) {
+  const body = { title: draft.title, content: draft.content, price: draft.price || null, isActive: draft.isActive };
+  if (kind !== "BRANCH") return body;
+  return {
+    ...body,
+    wilaya: Number(draft.wilaya),
+    city: draft.city.trim() || null,
+    mapsUrl: draft.mapsUrl.trim() || null,
+    videoUrl: draft.videoUrl.trim() || null,
+    latitude: coordinate(draft.latitude),
+    longitude: coordinate(draft.longitude),
+  };
+}
 
 function EntryForm({
   kind,
@@ -107,9 +164,11 @@ function EntryForm({
   submitLabel,
   onSubmit,
   onCancel,
+  wilayas,
   t,
 }: {
   kind: Kind;
+  wilayas: Wilaya[];
   initial: Draft;
   busy: boolean;
   submitLabel: string;
@@ -125,9 +184,19 @@ function EntryForm({
       className="space-y-3"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!draft.title.trim()) return setProblem(t("Fill in {field}.", { field: t(fields.title) }));
+        if (kind !== "BRANCH" && !draft.title.trim()) return setProblem(t("Fill in {field}.", { field: t(fields.title) }));
         if (fields.contentRequired && !draft.content.trim()) {
           return setProblem(t("Fill in {field}.", { field: t(fields.content) }));
+        }
+        if (kind === "BRANCH") {
+          if (!draft.wilaya) return setProblem(t("Choose the wilaya."));
+          if ([draft.mapsUrl, draft.videoUrl].some((link) => link.trim() && !/^https:\/\//i.test(link.trim()))) {
+            return setProblem(t("Links start with https://"));
+          }
+          const [latitude, longitude] = [coordinate(draft.latitude), coordinate(draft.longitude)];
+          if ((latitude === null) !== (longitude === null) || [latitude, longitude].some((value) => value !== null && !Number.isFinite(value))) {
+            return setProblem(t("Give both coordinates, or neither."));
+          }
         }
         setProblem(null);
         onSubmit(draft);
@@ -169,6 +238,43 @@ function EntryForm({
           className={inputClass}
         />
       </label>
+      {kind === "BRANCH" && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block space-y-1 text-sm">
+            <span className="text-muted">{t("Wilaya")}</span>
+            <select value={draft.wilaya} onChange={(event) => setDraft({ ...draft, wilaya: event.target.value })} className={inputClass}>
+              <option value="">{t("Choose…")}</option>
+              {wilayas.map((wilaya) => (
+                <option key={wilaya.number} value={wilaya.number}>
+                  {wilaya.number} - {wilaya.arabic}
+                </option>
+              ))}
+            </select>
+          </label>
+          {(
+            [
+              ["city", "City", 120, undefined],
+              ["mapsUrl", "Google Maps link", 500, "https://maps.app.goo.gl/…"],
+              ["videoUrl", "Directions video link", 500, "https://www.facebook.com/…"],
+              ["latitude", "Latitude (optional)", 20, "36.15"],
+              ["longitude", "Longitude (optional)", 20, "5.69"],
+            ] as const
+          ).map(([field, label, max, placeholder]) => (
+            <label key={field} className="block space-y-1 text-sm">
+              <span className="text-muted">{t(label)}</span>
+              <input
+                value={draft[field]}
+                onChange={(event) => setDraft({ ...draft, [field]: event.target.value })}
+                maxLength={max}
+                dir={field === "city" ? "auto" : "ltr"}
+                inputMode={field === "latitude" || field === "longitude" ? "decimal" : undefined}
+                placeholder={placeholder}
+                className={inputClass}
+              />
+            </label>
+          ))}
+        </div>
+      )}
       <label className="flex items-center gap-2 text-sm text-foreground">
         <input
           type="checkbox"
@@ -399,6 +505,7 @@ export default function KnowledgePage() {
   const [settings, setSettings] = useState<SettingsData | null>(null);
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [size, setSize] = useState<{ chars: number; warnAt: number } | null>(null);
+  const [wilayas, setWilayas] = useState<Wilaya[]>([]);
   const [reloadKey, setReloadKey] = useState(0);
   const [editing, setEditing] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -416,6 +523,7 @@ export default function KnowledgePage() {
         if (knowledgePayload?.success) {
           setEntries(knowledgePayload.data.entries);
           setSize(knowledgePayload.data.size);
+          setWilayas(knowledgePayload.data.wilayas ?? []);
         }
         if (!settingsPayload?.success || !knowledgePayload?.success) setError(t("Could not load the knowledge base."));
       })
@@ -537,19 +645,12 @@ export default function KnowledgePage() {
               <EntryForm
                 key={`new-${tab}-${reloadKey}`}
                 kind={tab}
+                wilayas={wilayas}
                 initial={EMPTY_DRAFT}
                 busy={busy}
                 submitLabel={t("Add")}
                 t={t}
-                onSubmit={(draft) =>
-                  void call("/api/bot/knowledge", "POST", {
-                    kind: tab,
-                    title: draft.title,
-                    content: draft.content,
-                    price: draft.price || null,
-                    isActive: draft.isActive,
-                  })
-                }
+                onSubmit={(draft) => void call("/api/bot/knowledge", "POST", { kind: tab, ...entryBody(tab, draft) })}
               />
             </section>
           )}
@@ -564,23 +665,16 @@ export default function KnowledgePage() {
                     {editing === entry.id ? (
                       <EntryForm
                         kind={entry.kind}
-                        initial={{
-                          title: entry.title,
-                          content: entry.content,
-                          price: entry.price ?? "",
-                          isActive: entry.isActive,
-                        }}
+                        wilayas={wilayas}
+                        initial={draftOf(entry)}
                         busy={busy}
                         submitLabel={t("Save changes")}
                         t={t}
                         onCancel={() => setEditing(null)}
                         onSubmit={(draft) =>
-                          void call(`/api/bot/knowledge/${entry.id}`, "PATCH", {
-                            title: draft.title,
-                            content: draft.content,
-                            price: draft.price || null,
-                            isActive: draft.isActive,
-                          }).then((ok) => ok && setEditing(null))
+                          void call(`/api/bot/knowledge/${entry.id}`, "PATCH", entryBody(entry.kind, draft)).then(
+                            (ok) => ok && setEditing(null)
+                          )
                         }
                       />
                     ) : (
@@ -590,9 +684,28 @@ export default function KnowledgePage() {
                             {entry.title}
                             {entry.price && <span className="ms-2 text-foreground">{entry.price}</span>}
                           </p>
+                          {entry.kind === "BRANCH" && (
+                            <p dir="auto" className="text-xs text-muted">
+                              {[wilayas.find((wilaya) => wilaya.number === entry.wilaya)?.arabic, entry.city].filter(Boolean).join(" · ")}
+                            </p>
+                          )}
                           {entry.content && (
                             <p dir="auto" className="whitespace-pre-wrap text-sm text-muted">
                               {entry.content}
+                            </p>
+                          )}
+                          {(entry.mapsUrl || entry.videoUrl) && (
+                            <p className="flex gap-3 text-xs">
+                              {entry.mapsUrl && (
+                                <a href={entry.mapsUrl} target="_blank" rel="noreferrer" className="text-foreground underline underline-offset-2">
+                                  {t("Map")}
+                                </a>
+                              )}
+                              {entry.videoUrl && (
+                                <a href={entry.videoUrl} target="_blank" rel="noreferrer" className="text-foreground underline underline-offset-2">
+                                  {t("Video")}
+                                </a>
+                              )}
                             </p>
                           )}
                           {!entry.isActive && <p className="text-xs text-warning">{t("Not used by the bot")}</p>}

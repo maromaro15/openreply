@@ -46,6 +46,7 @@ import { photoQuestion, recognitionPromptLine, yesOrNo, type PhotoAnswer, type R
 import { IMAGE, parseImageAnalysis, recognizedProductIds } from "./image-recognition";
 import { loadActionProducts, PICTURES, publicBaseUrl, sendBotActions, sendChoiceCards, sendProductPicture, sentPictures } from "./bot-actions-send";
 import { colourReply, planActions, speaksOfColours } from "@/lib/bot/actions";
+import { asksLocation, branchesOf, locationAnswers, pictureActions, planLocation, withLocation } from "@/lib/bot/branches";
 import { sizeAndPrice } from "@/lib/bot/measure";
 import { postModels } from "@/lib/catalog/models";
 import { ltrCodes } from "@/lib/catalog/bidi";
@@ -808,10 +809,24 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
   await recordCustomer(conversation, triggerMid, answer.customerState, draft, previousDraft);
   const orderReady = isOrderReady(settings, answer.customerState, draft);
 
+  // "Where are you?": the shop's branch, never a person (lib/bot/branches.ts).
+  const location = planLocation({
+    branches: branchesOf(knowledge),
+    customerText: pending.map((message) => message.text ?? message.transcript ?? "").filter(Boolean).join("\n"),
+    pageTexts: history.filter((message) => message.direction === "OUTBOUND" && message.text && message.sendStatus !== "FAILED").map((message) => message.text!),
+    modelAsked: asksLocation(answer.actions),
+    wilayaHints: [typeof answer.order?.wilaya === "string" ? answer.order.wilaya : null, previousDraft?.values.WILAYA],
+  });
+  const locating = location !== null && locationAnswers(answer.decision);
+
   // What goes to the customer: the model's reply, or, once the owner is asked, the waiting message.
   let reply = answer.decision.kind === "reply" ? answer.decision.text : null;
   let askedOwner = false;
-  if (answer.decision.kind === "handoff") {
+  // The address, map and video after the first message, each its own message.
+  let more: string[] = [];
+  if (locating) {
+    [reply, ...more] = withLocation(reply, location, asksLocation(answer.actions));
+  } else if (answer.decision.kind === "handoff") {
     // The answer is simply not known: the owner is asked and the conversation
     // stays here. Only the model's own NOT_IN_KB: a reply the guard refused,
     // or any other reason, goes to a person as before.
@@ -847,13 +862,15 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
   // The pictures this conversation sent, never sent again.
   // ponytail: read from the messages the bot reads back (BOT_HISTORY_MESSAGES), not the whole thread.
   let already = new Set<string>();
-  if (!askedOwner && speaksOfColours(reply, answer.actions)) {
+  // ponytail: a turn with the address sends no pictures; the customer asks again for them.
+  const actions = locating ? [] : pictureActions(answer.actions);
+  if (!askedOwner && !locating && speaksOfColours(reply, actions)) {
     const products = await loadActionProducts(conversation.workspaceId);
     already = sentPictures(history, products);
     const canSend = publicBaseUrl() !== null;
-    const plans = canSend ? planActions(answer.actions, products, cardIds, already).plans : [];
+    const plans = canSend ? planActions(actions, products, cardIds, already).plans : [];
     // ponytail: if every picture then fails to send, the customer gets no «which colour?» after them.
-    reply = colourReply(reply, { actions: answer.actions, products, plans, preferred: cardIds, french: writesFrench(history), canSend, sent: already });
+    reply = colourReply(reply, { actions, products, plans, preferred: cardIds, french: writesFrench(history), canSend, sent: already });
   }
 
   // The model took a few seconds: is the conversation still the bot's?
@@ -865,8 +882,10 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
   if (!isBotWindowOpen(fresh.lastInboundAt)) return "window_closed";
 
   return deliver(reply, orderReady, async () => {
+    // The rest of the address, in order; one that does not go through stops the others.
+    for (const line of more) if ((await sendBotNotice(conversation, line, codes)) !== "sent") break;
     // The pictures or the comparison it asked for, after its words.
-    if (answer.actions.length && !askedOwner) await sendBotActions(conversation, answer.actions, cardIds, writesFrench(history), already);
+    if (actions.length && !askedOwner) await sendBotActions(conversation, actions, cardIds, writesFrench(history), already);
     // Several models fit: their pictures, each with its size and price, to choose from.
     if (answer.measured?.kind === "choose") {
       const fitting = answer.measured.productIds.flatMap((id) => catalog.products.filter((product) => product.id === id));

@@ -91,14 +91,14 @@ const sansImage: ActionProduct = {
 const catalog = [lambris, papier, miroir, sansImage];
 
 describe("the actions schema", () => {
-  it("is an array of objects with the three action types, in Gemini's OpenAPI subset", () => {
+  it("is an array of objects with the four action types, in Gemini's OpenAPI subset", () => {
     expect(ACTIONS_RESPONSE_SCHEMA.type).toBe("ARRAY");
     expect(typeof ACTIONS_RESPONSE_SCHEMA.description).toBe("string");
     const items = ACTIONS_RESPONSE_SCHEMA.items as Record<string, unknown>;
     expect(items.type).toBe("OBJECT");
     const properties = items.properties as Record<string, Record<string, unknown>>;
     expect(Object.keys(properties)).toEqual(["type", "product", "colours", "products"]);
-    expect(properties.type).toMatchObject({ type: "STRING", enum: ["send_colours", "send_photos", "compare"] });
+    expect(properties.type).toMatchObject({ type: "STRING", enum: ["send_colours", "send_photos", "compare", "send_location"] });
     expect(properties.product.type).toBe("STRING");
     expect(properties.colours).toMatchObject({ type: "ARRAY", items: { type: "STRING" } });
     expect(properties.products).toMatchObject({ type: "ARRAY", items: { type: "STRING" } });

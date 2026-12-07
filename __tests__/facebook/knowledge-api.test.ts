@@ -11,7 +11,7 @@ const state = vi.hoisted(() => ({
 }));
 const db = vi.hoisted(() => ({
   botSettings: { findUnique: vi.fn(), upsert: vi.fn() },
-  knowledgeEntry: { findMany: vi.fn(), count: vi.fn(), create: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
+  knowledgeEntry: { findMany: vi.fn(), findFirst: vi.fn(), count: vi.fn(), create: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
   facebookPage: { findMany: vi.fn() },
   facebookCampaign: { findFirst: vi.fn() },
   product: { findMany: vi.fn() },
@@ -84,6 +84,9 @@ beforeEach(() => {
   db.knowledgeEntry.count.mockResolvedValue(2);
   db.knowledgeEntry.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({ id: "k3", ...data }));
   db.knowledgeEntry.updateMany.mockResolvedValue({ count: 1 });
+  db.knowledgeEntry.findFirst.mockImplementation(async ({ where }: { where: { id: string } }) =>
+    where.id === "k_b" ? null : { id: where.id, ...ENTRY, kind: "FAQ", wilaya: null, city: null, latitude: null, longitude: null }
+  );
   db.knowledgeEntry.deleteMany.mockResolvedValue({ count: 1 });
   db.facebookPage.findMany.mockResolvedValue([{ id: "fp_1", name: "Lina Outlet", status: "ACTIVE", botEnabled: true }]);
   db.product.findMany.mockResolvedValue([]);
@@ -205,6 +208,62 @@ describe("/api/bot/knowledge", () => {
     expect(db.knowledgeEntry.deleteMany).toHaveBeenCalledWith({ where: { id: "k_b", workspaceId: "ws_a" } });
   });
 
+  describe("a branch (where customers come)", () => {
+    const BRANCH = {
+      kind: "BRANCH",
+      title: "",
+      content: "حي الهواري بومدين، العلمة، سطيف",
+      price: null,
+      isActive: true,
+      wilaya: 19,
+      city: "العلمة",
+      mapsUrl: "https://maps.app.goo.gl/kr7kefx3u5gFKMwf8?g_st=iw",
+      videoUrl: "",
+      latitude: null,
+      longitude: null,
+    };
+
+    it("is added with its wilaya, town and links; without a name, its town names it", async () => {
+      as("MEMBER");
+      expect((await addEntry(request(`${BASE}/knowledge`, "POST", BRANCH))).status).toBe(201);
+      expect(db.knowledgeEntry.create).toHaveBeenCalledWith({
+        data: { workspaceId: "ws_a", ...BRANCH, title: "العلمة", videoUrl: null },
+      });
+    });
+
+    it.each([
+      [{ content: " " }],
+      [{ wilaya: null }],
+      [{ wilaya: 59 }],
+      [{ mapsUrl: "http://maps.example/x" }],
+      [{ videoUrl: "javascript:alert(1)" }],
+      [{ latitude: 36.1 }],
+    ])("needs its address and wilaya, safe links and both coordinates (%#)", async (change) => {
+      expect((await addEntry(request(`${BASE}/knowledge`, "POST", { ...BRANCH, ...change }))).status).toBe(400);
+      expect(db.knowledgeEntry.create).not.toHaveBeenCalled();
+    });
+
+    it("is changed whole: a name taken away gives back its town's; its wilaya cannot be taken away", async () => {
+      db.knowledgeEntry.findFirst.mockResolvedValue({ id: "k9", ...BRANCH, title: "المحل الكبير" });
+      await patchEntry(request(`${BASE}/knowledge/k9`, "PATCH", { title: "", mapsUrl: "" }), params("k9"));
+      expect(db.knowledgeEntry.updateMany).toHaveBeenCalledWith({ where: { id: "k9", workspaceId: "ws_a" }, data: { title: "العلمة", mapsUrl: null } });
+      expect((await patchEntry(request(`${BASE}/knowledge/k9`, "PATCH", { wilaya: null }), params("k9"))).status).toBe(400);
+      expect((await patchEntry(request(`${BASE}/knowledge/k9`, "PATCH", { content: "" }), params("k9"))).status).toBe(400);
+    });
+
+    it("another kind never takes a branch's fields, nor loses its title", async () => {
+      await patchEntry(request(`${BASE}/knowledge/k2`, "PATCH", { wilaya: 19, mapsUrl: "https://x.example" }), params("k2"));
+      expect((await patchEntry(request(`${BASE}/knowledge/k2`, "PATCH", { title: "" }), params("k2"))).status).toBe(400);
+      expect(db.knowledgeEntry.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ wilaya: 19 }) }));
+    });
+
+    it("the list carries the 58 wilayas for its form", async () => {
+      const body = await (await listEntries(request(`${BASE}/knowledge`))).json();
+      expect(body.data.wilayas).toHaveLength(58);
+      expect(body.data.wilayas[18]).toEqual({ number: 19, arabic: "سطيف" });
+    });
+  });
+
   it("is read-only for the client", async () => {
     as("VIEWER");
     expect((await addEntry(request(`${BASE}/knowledge`, "POST", ENTRY))).status).toBe(403);
@@ -238,12 +297,46 @@ describe("/api/bot/test", () => {
       // No size was read: the calculator had nothing to say.
       measured: null,
       voiceExamples: 0,
+      // No branch was asked about.
+      location: null,
     });
     const prompt = ai.generateJson.mock.calls[0][0];
     expect(prompt.systemInstruction).toContain("Robe Kabyle | Price: 4500 DA");
     expect(prompt.contents[0].parts[0].text).toContain("Customer: salam\nCustomer: شحال الروبة؟");
     expect(db.botSettings.upsert).not.toHaveBeenCalled();
     expect(db.knowledgeEntry.create).not.toHaveBeenCalled();
+  });
+
+  it("«where are you?»: the branch's address, map and video, never a person, even when the model would hand off", async () => {
+    vi.stubEnv("GOOGLE_API_KEY", "AIza-x");
+    db.knowledgeEntry.findMany.mockResolvedValue([
+      {
+        id: "b1", kind: "BRANCH", title: "العلمة", content: "حي الهواري بومدين، العلمة، سطيف", price: null, isActive: true,
+        wilaya: 19, city: "العلمة", mapsUrl: "https://maps.app.goo.gl/x", videoUrl: "https://www.facebook.com/share/r/y/",
+        latitude: null, longitude: null, sortOrder: 0, createdAt: new Date(),
+      },
+    ]);
+    ai.generateJson.mockResolvedValue({
+      data: { handoff: true, category: "NOT_IN_KB", reason: "no address", reply: "" },
+      result: { text: "", finishReason: "STOP", usage: null },
+    });
+    const body = await (await ask({ message: "وين راكم؟" })).json();
+    expect(body.data.decision).toEqual({ kind: "reply", text: "📍 العنوان: حي الهواري بومدين، العلمة، سطيف" });
+    expect(body.data.location).toEqual([
+      "🗺️ الموقع في Google Maps:\nhttps://maps.app.goo.gl/x",
+      "🎥 فيديو كيفاش توصل للمحل:\nhttps://www.facebook.com/share/r/y/",
+      "مرحبا بيك في أي وقت 🙏 تحتاج حاجة أخرى؟",
+    ]);
+    expect(body.data.pictures).toBeNull();
+
+    // Sent already in this conversation: the model's next answer is left alone.
+    ai.generateJson.mockResolvedValue({
+      data: { handoff: false, category: "NONE", reason: "", reply: "مرحبا", actions: [{ type: "send_location", product: "", colours: [] }] },
+      result: { text: "", finishReason: "STOP", usage: null },
+    });
+    const history = [{ from: "customer", text: "وين راكم؟" }, { from: "page", text: body.data.decision.text }, ...body.data.location.map((text: string) => ({ from: "page", text }))];
+    const next = await (await ask({ message: "مليح، يعطيك الصحة", history })).json();
+    expect(next.data.location).toBeNull();
   });
 
   it("shows the handoff the bot would make, with the guard's reason", async () => {

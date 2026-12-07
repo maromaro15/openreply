@@ -24,9 +24,9 @@ export const ACTIONS_RESPONSE_SCHEMA: Record<string, unknown> = {
     properties: {
       type: {
         type: "STRING",
-        enum: ["send_colours", "send_photos", "compare"],
+        enum: ["send_colours", "send_photos", "compare", "send_location"],
         description:
-          "send_colours: one picture per colour of one product; send_photos: the photos of one colour (or of the product) not sent yet, a few at a time; compare: one carousel card per product, for a customer hesitating between products or when you are not sure which one they mean",
+          "send_colours: one picture per colour of one product; send_photos: the photos of one colour (or of the product) not sent yet, a few at a time; compare: one carousel card per product, for a customer hesitating between products or when you are not sure which one they mean; send_location: the shop's address, map and directions video",
       },
       product: {
         type: "STRING",
@@ -836,6 +836,7 @@ const ACTIONS_GUIDE = [
   '- send_colours: when the customer asks about a product (what it is, its price, its colours) or shows interest in it, and the conversation has not sent its colours yet ([sent pictures: …]), send them at once, without asking first whether they want to see them: put its name or code in "product" and leave "colours" empty. The system sends one picture per colour with its code and name, then asks which one they like. In your reply suggest one colour of that product in a few words, with a reason from its card if any («نقترحلك …»), and do not list or count the colours, do not offer the pictures and do not ask which one they like.',
   '- send_photos: when the customer chooses a colour (names it, gives its code, or taps «نحب هذا»: a line starting with 👍), or asks for more pictures of a colour or of the product («حاب نشوف صور أخرى», «ابعثلي صور كثر», «d\'autres photos»). Put the product\'s name or code in "product" and that one colour\'s code in "colours", or leave "colours" empty for the product as a whole. The system sends the photos of that colour the conversation has not sent yet, a few at a time, from every angle and installed at customers\' homes, introduces them, then asks whether they like it and offers the rest. In your reply write one short sentence only (confirm the colour, «مليح، اختيار مليح»), with no question. More pictures are never a reason to hand off.',
   '- compare: when the customer hesitates between products, or when you are not sure which of two or more similar products of the catalog they mean. Put their names or codes in "products": at least two, at most ten. Ask «هذا ولا هذا؟» in a few words, with what tells them apart on their cards: the customer chooses with their eyes.',
+  '- send_location: when the customer asks where the shop is, for its address or how to get there («وين راكم», «وين المحل», «العنوان», «كيفاش نوصل», «où êtes-vous», "where are you"), or tells their wilaya or town after being asked which one, and the knowledge base lists the shop\'s branches. Leave "product" and "colours" empty. The system sends the right branch\'s address, its Google Maps link and its directions video, or asks which wilaya they are in. Never write an address, a map link or a video yourself, and never hand off for this. If they asked nothing else, leave your reply empty; otherwise answer only the rest of their message.',
   "Use only products and colour codes written in the PRODUCT CATALOG, copied as they are written there. Anything else is not sent.",
   "At most one compare and one send_photos per answer. Pictures the conversation already sent are never sent again: the system leaves them out.",
   "Your reply must still answer on its own, as if no picture were sent: the pictures may fail to send. Do not write that they are on their way or here («ها هي», «هادو هما», «voici»).",

@@ -13,9 +13,10 @@
 import { z } from "zod";
 import type { KnowledgeEntry, KnowledgeEntryKind } from "@/app/generated/prisma/client";
 import { prisma } from "@/lib/db/client";
+import { wilayaList } from "./order";
 import { personaOf, type BotPersonaView } from "./persona-store";
 
-export const KNOWLEDGE_KINDS = ["PRODUCT", "DELIVERY", "FAQ", "RULE", "INFO"] as const satisfies readonly KnowledgeEntryKind[];
+export const KNOWLEDGE_KINDS = ["PRODUCT", "DELIVERY", "FAQ", "RULE", "INFO", "BRANCH"] as const satisfies readonly KnowledgeEntryKind[];
 
 export const DEFAULT_HANDOFF_MESSAGE = "نرجعولك";
 export const DEFAULT_BUSY_MESSAGE = "الفريق مشغول ضرك، نتصلو بيك من بعد";
@@ -47,26 +48,79 @@ export const botSettingsSchema = z.object({
 
 export type BotSettingsInput = z.infer<typeof botSettingsSchema>;
 
-export const knowledgeEntrySchema = z.object({
-  // A product is added as a card of the catalog: the old kind is read, never written.
-  kind: z.enum(KNOWLEDGE_KINDS).exclude(["PRODUCT"]),
-  title: text(200).min(1, "Give the entry a title."),
-  content: text(4000).default(""),
-  price: text(100).nullable().default(null),
-  isActive: z.boolean().default(true),
-});
+/** A link the customer opens: https, nothing else. */
+const link = z
+  .string()
+  .trim()
+  .max(500)
+  .refine((value) => value === "" || /^https:\/\/[^\s/]+\.[^\s]+$/i.test(value), "Links start with https://.")
+  .nullable();
+
+/** A branch's own fields (kind BRANCH); null on every other kind. */
+const branchFields = {
+  wilaya: z.number().int().min(1).max(58).nullable(),
+  city: text(120).nullable(),
+  mapsUrl: link,
+  videoUrl: link,
+  latitude: z.number().min(-90).max(90).nullable(),
+  longitude: z.number().min(-180).max(180).nullable(),
+};
+
+export const knowledgeEntrySchema = z
+  .object({
+    // A product is added as a card of the catalog: the old kind is read, never written.
+    kind: z.enum(KNOWLEDGE_KINDS).exclude(["PRODUCT"]),
+    // A branch's name is optional: its town or wilaya stands for it (branchTitle).
+    title: text(200).default(""),
+    content: text(4000).default(""),
+    price: text(100).nullable().default(null),
+    isActive: z.boolean().default(true),
+    wilaya: branchFields.wilaya.default(null),
+    city: branchFields.city.default(null),
+    mapsUrl: branchFields.mapsUrl.default(null),
+    videoUrl: branchFields.videoUrl.default(null),
+    latitude: branchFields.latitude.default(null),
+    longitude: branchFields.longitude.default(null),
+  })
+  .superRefine((entry, issues) => {
+    if (entry.kind !== "BRANCH" && !entry.title) issues.addIssue({ code: "custom", path: ["title"], message: "Give the entry a title." });
+    if (entry.kind === "BRANCH" && !entry.content) issues.addIssue({ code: "custom", path: ["content"], message: "Write the branch's address." });
+    if (entry.kind === "BRANCH" && !entry.wilaya) issues.addIssue({ code: "custom", path: ["wilaya"], message: "Choose the branch's wilaya." });
+    if ((entry.latitude === null) !== (entry.longitude === null)) {
+      issues.addIssue({ code: "custom", path: ["latitude"], message: "Give both the latitude and the longitude, or neither." });
+    }
+  });
 
 export type KnowledgeEntryInput = z.infer<typeof knowledgeEntrySchema>;
 
 /** No defaults here: a field left out of a PATCH must stay as it is. */
 export const knowledgePatchSchema = z
   .object({
-    title: text(200).min(1, "Give the entry a title."),
+    // Empty only for a branch (updateKnowledgeEntry checks the kind).
+    title: text(200),
     content: text(4000),
     price: text(100).nullable(),
     isActive: z.boolean(),
+    ...branchFields,
   })
   .partial();
+
+/** A branch without a name goes by its town, else its wilaya («سطيف»). */
+function branchTitle(entry: { title?: string; city?: string | null; wilaya?: number | null }): string {
+  return entry.title || entry.city || (entry.wilaya ? (wilayaList()[entry.wilaya - 1]?.arabic ?? "") : "");
+}
+
+/** Only a branch keeps the branch fields; empty links are none. */
+function entryData<T extends Partial<KnowledgeEntryInput>>(kind: KnowledgeEntryKind, input: T): T {
+  const data: Record<string, unknown> = { ...input };
+  if (input.price !== undefined) data.price = input.price || null;
+  // Only a branch has them: another kind never writes them; an empty one is none.
+  for (const field of Object.keys(branchFields)) {
+    if (kind !== "BRANCH" || data[field] === undefined) delete data[field];
+    else if (data[field] === "") data[field] = null;
+  }
+  return data as T;
+}
 
 export interface BotSettingsView extends BotPersonaView {
   enabled: boolean;
@@ -140,10 +194,14 @@ export async function listKnowledge(workspaceId: string): Promise<KnowledgeEntry
   return entries.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind]);
 }
 
-export async function createKnowledgeEntry(workspaceId: string, input: KnowledgeEntryInput) {
+/** The branch fields may be left out by code that writes other kinds (the learning job). */
+type NewEntry = Omit<KnowledgeEntryInput, keyof typeof branchFields> & Partial<Pick<KnowledgeEntryInput, keyof typeof branchFields>>;
+
+export async function createKnowledgeEntry(workspaceId: string, input: NewEntry) {
   if ((await prisma.knowledgeEntry.count({ where: { workspaceId } })) >= MAX_KNOWLEDGE_ENTRIES) return null;
+  const data = entryData(input.kind, input);
   return prisma.knowledgeEntry.create({
-    data: { workspaceId, ...input, price: input.price || null },
+    data: { workspaceId, ...data, title: input.kind === "BRANCH" ? branchTitle(data) : data.title },
   });
 }
 
@@ -152,8 +210,15 @@ export async function updateKnowledgeEntry(
   workspaceId: string,
   id: string,
   patch: z.infer<typeof knowledgePatchSchema>
-): Promise<boolean> {
-  const data = { ...patch, ...(patch.price !== undefined ? { price: patch.price || null } : {}) };
+): Promise<boolean | "invalid"> {
+  const entry = await prisma.knowledgeEntry.findFirst({ where: { id, workspaceId } });
+  if (!entry) return false;
+  const data = entryData(entry.kind, patch);
+  if (entry.kind === "BRANCH") {
+    const next = { ...entry, ...data };
+    if (!next.content.trim() || !next.wilaya || (next.latitude === null) !== (next.longitude === null)) return "invalid";
+    if (data.title !== undefined) data.title = branchTitle(next);
+  } else if (data.title === "") return "invalid";
   const updated = await prisma.knowledgeEntry.updateMany({ where: { id, workspaceId }, data });
   return updated.count === 1;
 }
@@ -165,7 +230,8 @@ export async function deleteKnowledgeEntry(workspaceId: string, id: string): Pro
 
 // ─── As the bot reads it ────────────────────────────────────────────────────
 
-type EntryText = Pick<KnowledgeEntry, "kind" | "title" | "content" | "price" | "isActive">;
+type EntryText = Pick<KnowledgeEntry, "kind" | "title" | "content" | "price" | "isActive"> &
+  Partial<Pick<KnowledgeEntry, "wilaya" | "city">>;
 
 const SECTIONS: Record<KnowledgeEntryKind, string> = {
   PRODUCT: "Products",
@@ -173,6 +239,7 @@ const SECTIONS: Record<KnowledgeEntryKind, string> = {
   FAQ: "Frequently asked questions",
   RULE: "Shop rules",
   INFO: "General information",
+  BRANCH: "The shop's branches (send_location sends a branch's address, map and video: never write them yourself)",
 };
 
 function oneLine(value: string): string {
@@ -198,6 +265,10 @@ function entryLine(entry: EntryText): string {
       return `- ${oneLine(entry.title)}${entry.content ? `: ${oneLine(entry.content)}` : ""}`;
     case "INFO":
       return `- ${oneLine(entry.title)}${entry.content ? `: ${oneLine(entry.content)}` : ""}${entry.price ? ` (${oneLine(entry.price)})` : ""}`;
+    case "BRANCH": {
+      const wilaya = entry.wilaya ? wilayaList()[entry.wilaya - 1] : null;
+      return `- ${[oneLine(entry.title), entry.city ? oneLine(entry.city) : null, wilaya ? `wilaya ${wilaya.number} ${wilaya.arabic}` : null].filter(Boolean).join(" | ")}`;
+    }
   }
 }
 
