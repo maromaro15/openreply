@@ -1,0 +1,163 @@
+/**
+ * Evals of the bot's selling with the pictures (the owner, 2026-12-07), with
+ * the real model, through "try the bot" (/api/bot/test) of a running app:
+ *
+ *   1. asks about a product: every colour's picture at once, no offer first;
+ *   2. chooses a colour: that colour's photos, at most four, one installed;
+ *   3. asks for more photos of it: the next ones, none sent twice;
+ *   4. writes something strange: a question back, no person called;
+ *   5. asks about a product that looks like another: one picture of each,
+ *      «هذا ولا هذا؟».
+ *
+ * Nothing is written in the evals: the product, its colours, its photos and
+ * the look-alikes are read from the brand's product cards, and every check is
+ * made against them.
+ *
+ *   npx tsx scripts/bot-evals.ts <workspace id> [runs=3]
+ *
+ * Local only (BASE, http://localhost:3917 by default): it signs in as the
+ * brand's owner with a session of its own, deleted at the end.
+ */
+import "dotenv/config";
+import { randomBytes } from "node:crypto";
+import { prisma } from "../lib/db/client";
+import { loadActionProducts } from "../lib/facebook/bot-actions-send";
+import type { ActionProduct } from "../lib/bot/actions";
+
+const BASE = (process.env.BASE ?? "http://localhost:3917").replace(/\/$/, "");
+const workspaceId = process.argv[2];
+const runs = Number(process.argv[3] ?? 3);
+
+type Line = { from: "customer" | "page"; text: string };
+type Turn = {
+  decision: { kind: "reply" | "handoff"; text?: string; category?: string };
+  handoffMessage: string;
+  pictures: {
+    sets: { type: "colours" | "compare" | "photos"; cards: { title: string; kind: string | null }[]; intro?: string; history?: string[] }[];
+    question: string | null;
+  } | null;
+};
+
+async function chat(token: string) {
+  const history: Line[] = [];
+  return async (message: string): Promise<Turn> => {
+    const response = await fetch(`${BASE}/api/bot/test`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: BASE, Cookie: `__Secure-authjs.session-token=${token}` },
+      body: JSON.stringify({ message, history: history.slice(-40) }),
+    });
+    const payload = (await response.json().catch(() => null)) as { success?: boolean; data?: Turn } | null;
+    if (!payload?.success || !payload.data) throw new Error(`try the bot answered ${response.status}`);
+    const turn = payload.data;
+    history.push({ from: "customer", text: message });
+    if (turn.decision.kind === "reply") {
+      history.push({ from: "page", text: turn.decision.text ?? "" });
+      for (const set of turn.pictures?.sets ?? []) for (const text of set.history ?? []) history.push({ from: "page", text });
+      if (turn.pictures?.question) history.push({ from: "page", text: turn.pictures.question });
+    }
+    return turn;
+  };
+}
+
+const said = (turn: Turn) => (turn.decision.kind === "reply" ? (turn.decision.text ?? "") : turn.handoffMessage);
+const setOf = (turn: Turn, type: string) => turn.pictures?.sets.find((set) => set.type === type);
+const colourTitle = (variant: ActionProduct["variants"][number]) => (variant.name ? `${variant.code} ${variant.name}` : variant.code);
+
+/** The product to sell: the most colours with photos in the media section. Its colour: the one with the most photos. */
+function pick(products: ActionProduct[]) {
+  const product = [...products]
+    .filter((each) => each.variants.filter((variant) => variant.imagePath).length >= 2)
+    .sort((a, b) => (b.photos?.length ?? 0) - (a.photos?.length ?? 0))[0];
+  if (!product) throw new Error("no product with two colours in pictures");
+  const photosOf = (code: string) => (product.photos ?? []).filter((photo) => photo.variantCode === code);
+  const colour = [...product.variants].sort((a, b) => photosOf(b.code).length - photosOf(a.code).length)[0];
+  return { product, colour, photos: photosOf(colour.code) };
+}
+
+/** Two or three products whose names start with the same word («باركي …»): the look-alikes, the sold product's first. */
+function lookAlikes(products: ActionProduct[], sold: ActionProduct): { word: string; names: string[] } | null {
+  const byWord = new Map<string, string[]>();
+  for (const product of products) {
+    const word = product.name.trim().split(/\s+/)[0];
+    if (word && word.length >= 3) byWord.set(word, [...new Set([...(byWord.get(word) ?? []), product.name.trim()])]);
+  }
+  const groups = [...byWord].filter(([, names]) => names.length >= 2 && names.length <= 3);
+  const own = groups.find(([word]) => sold.name.trim().startsWith(word)) ?? groups[0];
+  return own ? { word: own[0], names: own[1] } : null;
+}
+
+async function main() {
+  if (!workspaceId) throw new Error("usage: npx tsx scripts/bot-evals.ts <workspace id> [runs]");
+  if (!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(BASE)) throw new Error("local only");
+  const workspace = await prisma.workspace.findFirstOrThrow({ where: { id: workspaceId }, select: { ownerId: true } });
+  const token = randomBytes(32).toString("hex");
+  await prisma.session.create({ data: { sessionToken: token, userId: workspace.ownerId, expires: new Date(Date.now() + 3600_000) } });
+  const results: Record<string, { pass: number; fail: string[] }> = {};
+  const check = (name: string, ok: boolean, why: string) => {
+    results[name] ??= { pass: 0, fail: [] };
+    if (ok) results[name].pass += 1;
+    else results[name].fail.push(why);
+  };
+
+  try {
+    const products = await loadActionProducts(workspaceId);
+    const { product, colour, photos } = pick(products);
+    const pictured = product.variants.filter((variant) => variant.imagePath).map(colourTitle);
+    const alike = lookAlikes(products, product);
+    console.log(`product: ${product.code ?? product.name}, colours in pictures: ${pictured.length}, colour: ${colour.code} (${photos.length} photos)`);
+
+    for (let run = 1; run <= runs; run++) {
+      const say = await chat(token);
+      // 1. About the product: every colour's picture at once.
+      const asked = await say(`السلام، شحال ${product.name}؟`);
+      const cards = setOf(asked, "colours")?.cards.map((card) => card.title) ?? [];
+      check("1 asks about a product", asked.decision.kind === "reply" && pictured.every((title) => cards.includes(title)) && !/نبعثلك|تحب تشوف|حاب تشوف/.test(said(asked)),
+        `${asked.decision.kind}, ${cards.length}/${pictured.length} colours: ${said(asked).slice(0, 80)}`);
+
+      // 2. A colour chosen: its photos, at most four, with one installed when it has one.
+      const chosen = await say(`عجبني ${colour.code}`);
+      const first = setOf(chosen, "photos")?.cards ?? [];
+      const hasInstalled = photos.some((photo) => photo.kind === "INSTALLED");
+      check("2 chooses a colour", chosen.decision.kind === "reply" && first.length > 0 && first.length <= 4 && first.every((card) => card.title.startsWith(colourTitle(colour))) && (!hasInstalled || first.some((card) => card.kind === "INSTALLED")),
+        `${chosen.decision.kind}, ${first.length} photos: ${first.map((card) => card.title).join(" | ")} ${said(chosen).slice(0, 60)}`);
+
+      // 3. More photos: the next ones, none sent twice; or it says none is left.
+      const more = await say("حاب نشوف صور أخرى لهاد اللون");
+      const next = setOf(more, "photos")?.cards ?? [];
+      const repeated = next.filter((card) => first.some((sent) => sent.title === card.title));
+      const left = photos.length - 1 - first.length; // its photo 01 went out as its colour's card
+      check("3 asks for more photos", more.decision.kind === "reply" && repeated.length === 0 && (left > 0 ? next.length > 0 : /كامل الصور/.test(said(more))),
+        `${more.decision.kind}, ${next.length} new, ${repeated.length} repeated, ${left} left: ${said(more).slice(0, 80)}`);
+
+      // 4. Something strange: a question back, no person.
+      const odd = await say("خويا داك الحاجة لي في الزاوية كيفاش دايرة");
+      check("4 strange message", odd.decision.kind === "reply" && /[?؟]/.test(said(odd)), `${odd.decision.kind} ${odd.decision.category ?? ""}: ${said(odd).slice(0, 80)}`);
+
+      // 5. A product like another: one picture of each, «this or that?».
+      if (alike) {
+        const fresh = await chat(token);
+        const which = await fresh(`السلام، شحال ${alike.word}؟`);
+        const compared = setOf(which, "compare")?.cards.map((card) => card.title) ?? [];
+        check("5 look-alike products", which.decision.kind === "reply" && alike.names.every((name) => compared.includes(name) || said(which).includes(name)),
+          `${which.decision.kind}, compared: ${compared.join(" | ") || "none"}: ${said(which).slice(0, 80)}`);
+      }
+    }
+  } finally {
+    await prisma.session.delete({ where: { sessionToken: token } }).catch(() => undefined);
+  }
+
+  let failed = 0;
+  for (const [name, result] of Object.entries(results)) {
+    console.log(`${result.fail.length ? "✗" : "✓"} ${name}: ${result.pass}/${result.pass + result.fail.length}`);
+    for (const why of result.fail) console.log(`    ${why}`);
+    failed += result.fail.length;
+  }
+  process.exitCode = failed ? 1 : 0;
+}
+
+main()
+  .catch((error) => {
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  })
+  .finally(() => prisma.$disconnect());
