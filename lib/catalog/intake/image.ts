@@ -45,7 +45,7 @@ export function sniffIntakeImage(bytes: Uint8Array): boolean {
 let queue: Promise<unknown> = Promise.resolve();
 
 /** Runs `work` after every earlier call has finished, whatever became of it. */
-function inTurn<T>(work: () => Promise<T>): Promise<T> {
+export function inTurn<T>(work: () => Promise<T>): Promise<T> {
   const turn = queue.then(work, work);
   queue = turn.catch(() => undefined);
   return turn;

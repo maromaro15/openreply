@@ -19,6 +19,7 @@ import { cleanAttributeValues, listAttributes, type AttributeValue, type Templat
 import { codeKeyOf, MAX_CODE_LENGTH, normalizeCode } from "./codes";
 import { pickFacts, type ProductFacts } from "./facts";
 import { publicImagePath } from "./images";
+import { mediaPathsOf, removeFiles } from "./media";
 
 export const MAX_PRODUCTS = 2000;
 export const MAX_VARIANTS = 60;
@@ -803,7 +804,10 @@ export async function setProductStatus(workspaceId: string, id: string, status: 
 
 /** Its colours, images and relations go with it (foreign keys cascade); campaigns keep running without it. */
 export async function deleteProduct(workspaceId: string, id: string): Promise<boolean> {
+  // The media rows cascade; their files on the disk are removed after.
+  const files = await mediaPathsOf(workspaceId, id);
   const deleted = await prisma.product.deleteMany({ where: { id, workspaceId } });
+  if (deleted.count === 1) await removeFiles(files);
   return deleted.count === 1;
 }
 

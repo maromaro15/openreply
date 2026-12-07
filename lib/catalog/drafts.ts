@@ -9,6 +9,7 @@ import { Prisma, type ProductSource } from "@/app/generated/prisma/client";
 import { prisma } from "@/lib/db/client";
 import type { FbStaticKey } from "@/lib/facebook/i18n";
 import { codeKeyOf } from "./codes";
+import { mediaPathsOf, removeFiles } from "./media";
 import { MAX_STRENGTHS, MAX_VARIANTS } from "./products";
 
 const MAX_ID_LENGTH = 100;
@@ -244,7 +245,9 @@ export async function approveDraft(workspaceId: string, id: string): Promise<App
 
 /** Deletes the draft; its pictures, colours and relations go with it (foreign keys cascade). */
 export async function rejectDraft(workspaceId: string, id: string): Promise<RejectResult> {
+  const files = await mediaPathsOf(workspaceId, id);
   const deleted = await prisma.product.deleteMany({ where: { id, workspaceId, status: "DRAFT" } });
+  if (deleted.count === 1) await removeFiles(files);
   return deleted.count === 1 ? { ok: true } : missingReason(workspaceId, id);
 }
 
@@ -357,6 +360,8 @@ export async function mergeDraft(workspaceId: string, draftId: string, targetId:
           where: { workspaceId, productId: draftId },
           data: { productId: targetId },
         });
+        // The draft's media go with it; their names follow the target's code.
+        await tx.productMedia.updateMany({ where: { workspaceId, productId: draftId }, data: { productId: targetId } });
 
         const removed = await tx.product.deleteMany({ where: { id: draftId, workspaceId, status: "DRAFT" } });
         // Decided by someone else meanwhile: roll everything back.

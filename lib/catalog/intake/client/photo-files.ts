@@ -60,9 +60,50 @@ export function crc32(data: Uint8Array): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
+/** The local header and central directory entry of one stored (uncompressed) file at `offset`. UTF-8 name (flag bit 11). */
+export function zipEntry(name: Uint8Array, crc: number, size: number, offset: number): { local: Uint8Array<ArrayBuffer>; central: Uint8Array<ArrayBuffer> } {
+  const local = new Uint8Array(30 + name.length);
+  const l = new DataView(local.buffer);
+  l.setUint32(0, 0x04034b50, true);
+  l.setUint16(4, 20, true);
+  l.setUint16(6, 0x0800, true);
+  l.setUint16(12, 0x21, true); // 1 January 1980: no date is kept
+  l.setUint32(14, crc >>> 0, true);
+  l.setUint32(18, size, true);
+  l.setUint32(22, size, true);
+  l.setUint16(26, name.length, true);
+  local.set(name, 30);
+  const central = new Uint8Array(46 + name.length);
+  const c = new DataView(central.buffer);
+  c.setUint32(0, 0x02014b50, true);
+  c.setUint16(4, 20, true);
+  c.setUint16(6, 20, true);
+  c.setUint16(8, 0x0800, true);
+  c.setUint16(14, 0x21, true);
+  c.setUint32(16, crc >>> 0, true);
+  c.setUint32(20, size, true);
+  c.setUint32(24, size, true);
+  c.setUint16(28, name.length, true);
+  c.setUint32(42, offset, true);
+  central.set(name, 46);
+  return { local, central };
+}
+
+/** The end record, after `count` central entries of `centralSize` bytes that start at `offset`. */
+export function zipEnd(count: number, centralSize: number, offset: number): Uint8Array<ArrayBuffer> {
+  const end = new Uint8Array(22);
+  const e = new DataView(end.buffer);
+  e.setUint32(0, 0x06054b50, true);
+  e.setUint16(8, count, true);
+  e.setUint16(10, count, true);
+  e.setUint32(12, centralSize, true);
+  e.setUint32(16, offset, true);
+  return end;
+}
+
 /**
  * A ZIP that stores the files as they are: pictures are compressed already.
- * UTF-8 names (flag bit 11), so Arabic colour names stay readable.
+ * UTF-8 names, so Arabic colour names stay readable.
  * shortcut: no ZIP64, so 4 GB at most; a product's pictures are a few MB.
  */
 export function zipStored(files: { name: string; data: Uint8Array }[]): Blob {
@@ -71,44 +112,11 @@ export function zipStored(files: { name: string; data: Uint8Array }[]): Blob {
   const central: Uint8Array<ArrayBuffer>[] = [];
   let offset = 0;
   for (const file of files) {
-    const name = encoder.encode(file.name);
-    const crc = crc32(file.data);
-    const size = file.data.length;
-    const local = new Uint8Array(30 + name.length);
-    const l = new DataView(local.buffer);
-    l.setUint32(0, 0x04034b50, true);
-    l.setUint16(4, 20, true);
-    l.setUint16(6, 0x0800, true);
-    l.setUint16(12, 0x21, true); // 1 January 1980: no date is kept
-    l.setUint32(14, crc, true);
-    l.setUint32(18, size, true);
-    l.setUint32(22, size, true);
-    l.setUint16(26, name.length, true);
-    local.set(name, 30);
-    const entry = new Uint8Array(46 + name.length);
-    const c = new DataView(entry.buffer);
-    c.setUint32(0, 0x02014b50, true);
-    c.setUint16(4, 20, true);
-    c.setUint16(6, 20, true);
-    c.setUint16(8, 0x0800, true);
-    c.setUint16(14, 0x21, true);
-    c.setUint32(16, crc, true);
-    c.setUint32(20, size, true);
-    c.setUint32(24, size, true);
-    c.setUint16(28, name.length, true);
-    c.setUint32(42, offset, true);
-    entry.set(name, 46);
-    parts.push(local, new Uint8Array(file.data));
-    central.push(entry);
-    offset += local.length + size;
+    const entry = zipEntry(encoder.encode(file.name), crc32(file.data), file.data.length, offset);
+    parts.push(entry.local, new Uint8Array(file.data));
+    central.push(entry.central);
+    offset += entry.local.length + file.data.length;
   }
   const centralSize = central.reduce((sum, entry) => sum + entry.length, 0);
-  const end = new Uint8Array(22);
-  const e = new DataView(end.buffer);
-  e.setUint32(0, 0x06054b50, true);
-  e.setUint16(8, files.length, true);
-  e.setUint16(10, files.length, true);
-  e.setUint32(12, centralSize, true);
-  e.setUint32(16, offset, true);
-  return new Blob([...parts, ...central, end], { type: "application/zip" });
+  return new Blob([...parts, ...central, zipEnd(files.length, centralSize, offset)], { type: "application/zip" });
 }

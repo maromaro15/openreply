@@ -24,7 +24,7 @@ const fake = vi.hoisted(() => {
     foreign: string;
   }
 
-  const TABLES = ["product", "productVariant", "productImage", "productRelation", "productAttribute", "knowledgeEntry"];
+  const TABLES = ["product", "productVariant", "productImage", "productRelation", "productAttribute", "knowledgeEntry", "productMedia"];
   const DEFAULTS: Record<string, Row> = {
     product: {
       status: "ACTIVE",
@@ -258,6 +258,7 @@ const fake = vi.hoisted(() => {
     productRelation: model("productRelation"),
     productAttribute: model("productAttribute"),
     knowledgeEntry: model("knowledgeEntry"),
+    productMedia: model("productMedia"),
   };
   const db = {
     ...models,

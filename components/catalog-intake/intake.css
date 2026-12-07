@@ -342,3 +342,37 @@
 /* The arrow points to the side the picture comes from: "back" is drawn pointing left. */
 .ci-pv-next .ci-i, .ci-pv[dir="rtl"] .ci-pv-prev .ci-i { transform: scaleX(-1); }
 .ci-pv[dir="rtl"] .ci-pv-next .ci-i { transform: none; }
+
+/* The media section of a product (dashboard only). */
+.ci-media-top { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; justify-content: space-between; }
+.ci-media-colour { display: grid; gap: 4px; flex: 1 1 200px; font-size: 13px; font-weight: 600; color: var(--ci-mute); }
+.ci-media-progress { display: grid; gap: 6px; margin: 0; font-weight: 600; }
+.ci-media-progress progress { inline-size: 100%; accent-color: var(--ci-acc); }
+.ci-media-sec { display: grid; gap: 8px; }
+.ci-media-sec h4 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 6px; }
+.ci-media-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+.ci-media-tile { position: relative; display: grid; gap: 4px; min-inline-size: 0; }
+.ci-media-open { position: relative; aspect-ratio: 1; border: 1px solid var(--ci-line); border-radius: 12px; overflow: hidden; background: var(--ci-soft); padding: 0; cursor: zoom-in; }
+.ci-media-open img, .ci-media-open video { inline-size: 100%; block-size: 100%; object-fit: cover; display: block; pointer-events: none; }
+.ci-media-play { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-size: 26px; text-shadow: 0 1px 6px rgb(0 0 0 / 0.6); }
+.ci-media-name { font-size: 11px; color: var(--ci-mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ci-media-del { position: absolute; inset-block-start: 4px; inset-inline-end: 4px; inline-size: 28px; block-size: 28px; border-radius: 999px; border: 0; background: rgb(11 11 12 / 0.7); color: #fff; font-size: 18px; line-height: 1; }
+.ci-media-links .ci-media-del { position: static; flex: none; }
+.ci-media-add { aspect-ratio: 1; border: 2px dashed var(--ci-line2); border-radius: 12px; display: grid; place-content: center; justify-items: center; font-weight: 700; color: var(--ci-mute); cursor: pointer; position: relative; }
+.ci-media-add span { font-size: 28px; line-height: 1; }
+.ci-media-add input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.ci-media-add[aria-disabled="true"] { opacity: 0.5; }
+.ci-media-links { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.ci-media-links li { display: flex; align-items: center; gap: 8px; min-inline-size: 0; }
+.ci-media-links a { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ci-media-links small { color: var(--ci-mute); flex: none; }
+.ci-media-viewer { inline-size: 100vw; block-size: 100dvh; max-inline-size: none; max-block-size: none; margin: 0; padding: 0; border: 0; background: #000; color: #fff; }
+.ci-media-viewer[open] { display: grid; grid-template-rows: 1fr auto; }
+.ci-media-viewer::backdrop { background: #000; }
+.ci-media-stage { min-block-size: 0; display: grid; place-items: center; }
+.ci-media-stage img, .ci-media-stage video { max-inline-size: 100%; max-block-size: 100%; object-fit: contain; }
+.ci-media-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: #111; font-size: 13px; }
+.ci-media-bar > div { display: flex; gap: 6px; flex-wrap: wrap; }
+.ci-media-bar .ci-btn { color: var(--ci-ink); text-decoration: none; }
+.ci-media-ext { position: absolute; inset: 0; display: grid; place-items: center; font-weight: 700; color: var(--ci-mute); }
+.ci-media-open img { position: relative; }

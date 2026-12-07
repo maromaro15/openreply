@@ -21,9 +21,9 @@ const state = vi.hoisted(() => ({
 const fake = vi.hoisted(() => {
   type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
   type Where = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
-  type Table = "product" | "productVariant" | "productImage" | "knowledgeSuggestion";
+  type Table = "product" | "productVariant" | "productImage" | "knowledgeSuggestion" | "productMedia";
 
-  let rows: Record<Table, Row[]> = { product: [], productVariant: [], productImage: [], knowledgeSuggestion: [] };
+  let rows: Record<Table, Row[]> = { product: [], productVariant: [], productImage: [], knowledgeSuggestion: [], productMedia: [] };
   const faults = { updateProduct: null as null | Error, deleteProduct: null as null | Error };
 
   function matches(table: Table, row: Row, where: Where): boolean {
@@ -86,6 +86,7 @@ const fake = vi.hoisted(() => {
     productVariant: delegate("productVariant"),
     productImage: delegate("productImage"),
     knowledgeSuggestion: delegate("knowledgeSuggestion"),
+    productMedia: delegate("productMedia"),
     $transaction: async (work: (tx: unknown) => Promise<unknown>) => {
       const snapshot = structuredClone(rows);
       try {
@@ -101,7 +102,7 @@ const fake = vi.hoisted(() => {
     prisma,
     faults,
     reset(next: Partial<Record<Table, Row[]>>) {
-      rows = { product: [], productVariant: [], productImage: [], knowledgeSuggestion: [], ...structuredClone(next) };
+      rows = { product: [], productVariant: [], productImage: [], knowledgeSuggestion: [], productMedia: [], ...structuredClone(next) };
       faults.updateProduct = null;
       faults.deleteProduct = null;
     },

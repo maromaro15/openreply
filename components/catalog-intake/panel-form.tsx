@@ -30,6 +30,7 @@ import { Group } from "./extra-sections";
 import { AreaField, Hint, Label, TextField } from "./fields";
 import { FormProvider, useForm } from "./form-context";
 import { Icon } from "./icons";
+import { MediaSection } from "./media-section";
 import { ProductEditor } from "./product-editor";
 import { Toast } from "./toast";
 import type { CatalogStore } from "./use-catalog-store";
@@ -500,6 +501,7 @@ function Form({ product, form, template, canEdit, top }: Props) {
             extra: (
               <>
                 <SideFields side={side} change={(patch) => setSide((current) => ({ ...current, ...patch }))} product={editing} saved={saved} wordsPrice={wordsPrice} template={template} t={t} />
+                {saved && <MediaSection productId={saved.id} colours={saved.variants} canEdit={canEdit} />}
                 {problem && (
                   <p className="ci-banner" role="alert" style={{ margin: 0 }}>
                     <Icon name="warn" />

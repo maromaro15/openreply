@@ -1,0 +1,452 @@
+/**
+ * The media section of a product (docs/plan-shop-page.md, phase 1): photos and
+ * videos in their original quality, each tied to a colour, plus links to videos
+ * on the internet.
+ *
+ * The bytes live on the server's disk under MEDIA_DIR, in a folder per shop and
+ * per product, named by the system: "<colour code>-<kind>-<nn>.<ext>". Only the
+ * list is in the database. Every name shown or downloaded is built again from
+ * the product's current code and colours, so a code changed later never shows
+ * a stale name, even before the files on disk are renamed (phase 4).
+ *
+ * Nothing here is public: original photos keep their EXIF (a customer's house
+ * may carry its GPS position), so they are read through the dashboard only.
+ */
+import { randomBytes } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { link, mkdir, open, rm, stat, unlink } from "node:fs/promises";
+import path from "node:path";
+import { Readable } from "node:stream";
+import { crc32 } from "node:zlib";
+import { prisma } from "@/lib/db/client";
+import { readIntEnv } from "@/lib/facebook/env";
+import { cleanFileName } from "./images";
+import { fileSafe, zipEnd, zipEntry } from "./intake/client/photo-files";
+
+export const MEDIA_KINDS = ["PHOTO", "INSTALLED", "INSTALL_VIDEO", "DEMO_VIDEO", "LINK"] as const;
+export type MediaKind = (typeof MEDIA_KINDS)[number];
+export type FileKind = Exclude<MediaKind, "LINK">;
+
+/** The kind's word in a file name: "8801-مركب-01.jpg". */
+export const KIND_WORD: Record<FileKind, string> = {
+  PHOTO: "صورة",
+  INSTALLED: "مركب",
+  INSTALL_VIDEO: "تركيب",
+  DEMO_VIDEO: "عرض",
+};
+
+export const isFileKind = (value: unknown): value is FileKind => typeof value === "string" && value in KIND_WORD;
+
+export const MAX_LINKS_PER_PRODUCT = 50;
+
+export function mediaDir(): string {
+  return path.resolve(process.env.MEDIA_DIR?.trim() || path.join(process.cwd(), "data", "media"));
+}
+
+/** MEDIA_MAX_FILE_MB, 1024 by default: one 4K phone video of a few minutes. */
+export function maxFileBytes(): number {
+  return readIntEnv("MEDIA_MAX_FILE_MB", 1024, { min: 1, max: 3500 }) * 1024 * 1024;
+}
+
+/** MEDIA_MAX_SHOP_GB, 15 by default: what one shop may put on the server's disk. */
+export function maxShopBytes(): number {
+  return readIntEnv("MEDIA_MAX_SHOP_GB", 15, { min: 1, max: 500 }) * 1024 ** 3;
+}
+
+// ─── Type from the bytes ────────────────────────────────────────────────────
+
+const EXTENSIONS: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/heic": "heic",
+  "video/mp4": "mp4",
+  "video/quicktime": "mov",
+  "video/webm": "webm",
+};
+
+const ascii = (bytes: Uint8Array, from: number, to: number) => String.fromCharCode(...bytes.subarray(from, to));
+
+/**
+ * The type from the first bytes (32 are enough), never from the name or the
+ * browser's word: a photo (JPEG, PNG, WebP, HEIC) or a video (MP4, MOV, WebM).
+ */
+export function sniffMedia(bytes: Uint8Array): string | null {
+  if (bytes.length < 12) return null;
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (ascii(bytes, 1, 4) === "PNG" && bytes[0] === 0x89) return "image/png";
+  if (ascii(bytes, 0, 4) === "RIFF" && ascii(bytes, 8, 12) === "WEBP") return "image/webp";
+  if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) return "video/webm";
+  const box = ascii(bytes, 4, 8);
+  if (box === "ftyp") {
+    const brand = ascii(bytes, 8, 12);
+    if (["heic", "heix", "heim", "heis", "mif1", "msf1"].includes(brand)) return "image/heic";
+    return brand === "qt  " ? "video/quicktime" : "video/mp4";
+  }
+  // Older QuickTime files start with another box.
+  if (["moov", "mdat", "wide", "free"].includes(box)) return "video/quicktime";
+  return null;
+}
+
+export const isVideo = (mime: string | null) => !!mime?.startsWith("video/");
+
+// ─── Names ──────────────────────────────────────────────────────────────────
+
+/** "8801-مركب-01.jpg"; a file of every colour is "عام-…". */
+export function mediaFileName(kind: FileKind, seq: number, colourCode: string | null, mimeType: string): string {
+  const colour = fileSafe(colourCode ?? "") || "عام";
+  return `${colour}-${KIND_WORD[kind]}-${String(seq).padStart(2, "0")}.${EXTENSIONS[mimeType] ?? "bin"}`;
+}
+
+/** The product's folder: its code, or a temporary name while it has none. */
+export function productFolder(product: { id: string; code: string | null }): string {
+  return fileSafe(product.code ?? "") || `بلا-كود-${product.id.slice(-6)}`;
+}
+
+/** The shop's folder: its name, and the end of its id so two shops of the same name never share one. */
+export function shopFolder(workspace: { id: string; name: string }): string {
+  return `${fileSafe(workspace.name) || "محل"}-${workspace.id.slice(-6)}`;
+}
+
+/** Inside MEDIA_DIR, or null: a stored path can never reach outside it. */
+export function absolutePath(relative: string): string | null {
+  const root = mediaDir();
+  const full = path.resolve(root, relative);
+  return full.startsWith(root + path.sep) ? full : null;
+}
+
+// ─── Reading ────────────────────────────────────────────────────────────────
+
+export type MediaItem = {
+  id: string;
+  kind: MediaKind;
+  variantId: string | null;
+  /** The name the system gives it, from the product's code and colours as they are now. */
+  name: string;
+  url: string | null;
+  mimeType: string | null;
+  size: number | null;
+  createdAt: string;
+};
+
+type Row = Awaited<ReturnType<typeof readRows>>[number];
+
+function readRows(workspaceId: string, productId: string) {
+  return prisma.productMedia.findMany({
+    where: { workspaceId, productId },
+    orderBy: [{ kind: "asc" }, { createdAt: "asc" }],
+    include: { variant: { select: { code: true } } },
+  });
+}
+
+const itemOf = (row: Row): MediaItem => ({
+  id: row.id,
+  kind: row.kind as MediaKind,
+  variantId: row.variantId,
+  name: row.kind === "LINK" || !row.mimeType ? (row.url ?? "") : mediaFileName(row.kind as FileKind, row.seq, row.variant?.code ?? null, row.mimeType),
+  url: row.url,
+  mimeType: row.mimeType,
+  size: row.size,
+  createdAt: row.createdAt.toISOString(),
+});
+
+/** The product's media, or null when the product is not the brand's. */
+export async function listMedia(workspaceId: string, productId: string): Promise<{ folder: string; items: MediaItem[] } | null> {
+  const product = await prisma.product.findFirst({ where: { id: productId, workspaceId }, select: { id: true, code: true } });
+  if (!product) return null;
+  return { folder: productFolder(product), items: (await readRows(workspaceId, productId)).map(itemOf) };
+}
+
+/** One file of the brand, with its absolute path and the name to download it under. */
+export async function readMediaFile(workspaceId: string, id: string) {
+  const row = await prisma.productMedia.findFirst({ where: { id, workspaceId }, include: { variant: { select: { code: true } } } });
+  if (!row?.path || !row.mimeType) return null;
+  const full = absolutePath(row.path);
+  return full ? { full, mimeType: row.mimeType, size: row.size ?? 0, name: itemOf(row).name } : null;
+}
+
+// ─── Writing ────────────────────────────────────────────────────────────────
+
+export type StoreMediaError = "unknown_product" | "unknown_colour" | "empty" | "too_large" | "shop_full" | "not_media";
+
+async function findTarget(workspaceId: string, productId: string, variantId: string | null) {
+  const product = await prisma.product.findFirst({ where: { id: productId, workspaceId }, select: { id: true, code: true } });
+  if (!product) return { error: "unknown_product" as const };
+  let colourCode: string | null = null;
+  if (variantId) {
+    const variant = await prisma.productVariant.findFirst({ where: { id: variantId, productId }, select: { code: true } });
+    if (!variant) return { error: "unknown_colour" as const };
+    colourCode = variant.code;
+  }
+  return { product, colourCode };
+}
+
+async function shopBytes(workspaceId: string): Promise<number> {
+  const sum = await prisma.productMedia.aggregate({ where: { workspaceId }, _sum: { size: true } });
+  return sum._sum.size ?? 0;
+}
+
+/**
+ * Streams one upload to disk, in its original quality, under the name the
+ * system gives it. The body is never held in memory: it is written as it
+ * comes, its size and CRC counted on the way, and refused past the limit.
+ */
+export async function storeMedia(
+  workspaceId: string,
+  productId: string,
+  input: { body: ReadableStream<Uint8Array> | null; declaredSize: number; kind: FileKind; variantId: string | null; fileName: string | null }
+): Promise<{ ok: true; item: MediaItem } | { ok: false; error: StoreMediaError }> {
+  const target = await findTarget(workspaceId, productId, input.variantId);
+  if ("error" in target) return { ok: false, error: target.error! };
+  const max = maxFileBytes();
+  if (input.declaredSize > max) return { ok: false, error: "too_large" };
+  const used = await shopBytes(workspaceId);
+  if (used + Math.max(input.declaredSize, 0) > maxShopBytes()) return { ok: false, error: "shop_full" };
+  if (!input.body) return { ok: false, error: "empty" };
+
+  const root = mediaDir();
+  await mkdir(path.join(root, ".tmp"), { recursive: true });
+  const tmp = path.join(root, ".tmp", randomBytes(12).toString("hex"));
+  const handle = await open(tmp, "wx");
+  let size = 0;
+  let crc = 0;
+  let head = new Uint8Array(0);
+  let failed: StoreMediaError | null = null;
+  try {
+    for await (const chunk of Readable.fromWeb(input.body as import("node:stream/web").ReadableStream<Uint8Array>) as AsyncIterable<Buffer>) {
+      size += chunk.byteLength;
+      if (size > max || used + size > maxShopBytes()) {
+        failed = size > max ? "too_large" : "shop_full";
+        break;
+      }
+      if (head.length < 32) head = Buffer.concat([head, chunk.subarray(0, 32 - head.length)]);
+      crc = crc32(chunk, crc);
+      await handle.write(chunk);
+    }
+  } finally {
+    await handle.close();
+  }
+  const mimeType = failed ? null : size === 0 ? null : sniffMedia(head);
+  if (failed || !mimeType) {
+    await unlink(tmp).catch(() => undefined);
+    return { ok: false, error: failed ?? (size === 0 ? "empty" : "not_media") };
+  }
+
+  const workspace = await prisma.workspace.findUniqueOrThrow({ where: { id: workspaceId }, select: { id: true, name: true } });
+  const folder = path.join(shopFolder(workspace), productFolder(target.product));
+  await mkdir(path.join(root, folder), { recursive: true });
+  const last = await prisma.productMedia.aggregate({
+    where: { productId, variantId: input.variantId, kind: input.kind },
+    _max: { seq: true },
+  });
+  // A hard link never replaces a file: a name taken meanwhile (two uploads at
+  // once) moves on to the next number.
+  let seq = (last._max.seq ?? 0) + 1;
+  let relative = "";
+  for (;; seq++) {
+    relative = path.join(folder, mediaFileName(input.kind, seq, target.colourCode, mimeType));
+    try {
+      await link(tmp, path.join(root, relative));
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || seq > 9999) {
+        await unlink(tmp).catch(() => undefined);
+        throw error;
+      }
+    }
+  }
+  await unlink(tmp).catch(() => undefined);
+  try {
+    const row = await prisma.productMedia.create({
+      data: {
+        workspaceId,
+        productId,
+        variantId: input.variantId,
+        kind: input.kind,
+        seq,
+        path: relative,
+        mimeType,
+        size,
+        crc32: crc | 0,
+        fileName: cleanFileName(input.fileName),
+      },
+      include: { variant: { select: { code: true } } },
+    });
+    return { ok: true, item: itemOf(row) };
+  } catch (error) {
+    await unlink(path.join(root, relative)).catch(() => undefined);
+    throw error;
+  }
+}
+
+/** A link to a video on the internet: http or https only, nothing that runs. */
+export function cleanLink(value: unknown): string | null {
+  if (typeof value !== "string" || value.trim().length > 2000) return null;
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === "https:" || url.protocol === "http:" ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function addMediaLink(
+  workspaceId: string,
+  productId: string,
+  input: { url: string; variantId: string | null }
+): Promise<{ ok: true; item: MediaItem } | { ok: false; error: StoreMediaError | "too_many" }> {
+  const target = await findTarget(workspaceId, productId, input.variantId);
+  if ("error" in target) return { ok: false, error: target.error! };
+  const count = await prisma.productMedia.count({ where: { productId, kind: "LINK" } });
+  if (count >= MAX_LINKS_PER_PRODUCT) return { ok: false, error: "too_many" };
+  const row = await prisma.productMedia.create({
+    data: { workspaceId, productId, variantId: input.variantId, kind: "LINK", seq: count + 1, url: input.url },
+    include: { variant: { select: { code: true } } },
+  });
+  return { ok: true, item: itemOf(row) };
+}
+
+/** Removes the files of rows already gone from the database (best effort: a missing file is fine). */
+export async function removeFiles(paths: (string | null)[]): Promise<void> {
+  for (const relative of paths) {
+    const full = relative && absolutePath(relative);
+    if (!full) continue;
+    await unlink(full).catch(() => undefined);
+    await rm(thumbPath(full), { force: true }).catch(() => undefined);
+  }
+}
+
+/** The paths of a product's files, read before the product is deleted so they can be removed after. */
+export async function mediaPathsOf(workspaceId: string, productId: string): Promise<string[]> {
+  const rows = await prisma.productMedia.findMany({ where: { workspaceId, productId, path: { not: null } }, select: { path: true } });
+  return rows.map((row) => row.path!);
+}
+
+export async function deleteMedia(workspaceId: string, id: string): Promise<boolean> {
+  const row = await prisma.productMedia.findFirst({ where: { id, workspaceId }, select: { path: true } });
+  if (!row) return false;
+  const deleted = await prisma.productMedia.deleteMany({ where: { id, workspaceId } });
+  if (deleted.count !== 1) return false;
+  await removeFiles([row.path]);
+  return true;
+}
+
+// ─── Serving ────────────────────────────────────────────────────────────────
+
+/** A "bytes=a-b" header against a file of `size` bytes: the range, null for the whole file, "bad" when it cannot be served. */
+export function parseRange(header: string | null, size: number): { start: number; end: number } | null | "bad" {
+  if (!header) return null;
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!match || (!match[1] && !match[2])) return null;
+  let start: number;
+  let end: number;
+  if (!match[1]) {
+    // The last n bytes.
+    start = Math.max(0, size - Number(match[2]));
+    end = size - 1;
+  } else {
+    start = Number(match[1]);
+    end = match[2] ? Math.min(Number(match[2]), size - 1) : size - 1;
+  }
+  return start > end || start >= size ? "bad" : { start, end };
+}
+
+const thumbPath = (full: string) => path.join(path.dirname(full), ".thumbs", `${path.basename(full)}.webp`);
+
+/**
+ * A small WebP of a photo for the grid, made once and kept next to it; null
+ * when the photo cannot be decoded (a HEIC the build has no decoder for).
+ */
+export async function thumbnail(full: string): Promise<string | null> {
+  const thumb = thumbPath(full);
+  if (await stat(thumb).then(() => true, () => false)) return thumb;
+  // Loaded here only: the workers read this module through products.ts and never make one.
+  const [{ default: sharp }, { inTurn }] = await Promise.all([import("sharp"), import("./intake/image")]);
+  return inTurn(async () => {
+    try {
+      await mkdir(path.dirname(thumb), { recursive: true });
+      await sharp(full, { failOn: "error" }).rotate().resize({ width: 480, height: 480, fit: "inside", withoutEnlargement: true }).webp({ quality: 70 }).toFile(thumb);
+      return thumb;
+    } catch {
+      return null;
+    }
+  });
+}
+
+/** A file as a web stream, from `start` to `end` included. */
+export function fileStream(full: string, start?: number, end?: number): ReadableStream<Uint8Array> {
+  return Readable.toWeb(createReadStream(full, { start, end })) as ReadableStream<Uint8Array>;
+}
+
+// ─── ZIP of a product ───────────────────────────────────────────────────────
+
+/** The ZIP stays under 4 GB: no ZIP64 (see zipStored). */
+const ZIP_LIMIT = 4 * 1024 ** 3 - 64 * 1024 * 1024;
+
+/**
+ * Every file of the product in one ZIP, inside a folder named for the product,
+ * written as it is sent: the sizes and CRCs are known from the upload, so no
+ * file is read twice and the length is known before the first byte. Links go
+ * in "روابط.txt". Null when the product is not the brand's, "too_large" past 4 GB.
+ */
+export async function productZip(workspaceId: string, productId: string): Promise<{ name: string; size: number; body: ReadableStream<Uint8Array> } | "too_large" | null> {
+  const listed = await listMedia(workspaceId, productId);
+  if (!listed) return null;
+  const rows = await readRows(workspaceId, productId);
+  const encoder = new TextEncoder();
+  const used = new Set<string>();
+  /** Two files can end with one name after a merge of drafts: the second gets "(2)". */
+  const unique = (name: string) => {
+    let candidate = name;
+    for (let n = 2; used.has(candidate); n++) candidate = name.replace(/(\.[^.]+)?$/, ` (${n})$1`);
+    used.add(candidate);
+    return candidate;
+  };
+
+  type Part = { name: Uint8Array; crc: number; size: number; full?: string; data?: Uint8Array };
+  const parts: Part[] = [];
+  for (const row of rows) {
+    const full = row.path && absolutePath(row.path);
+    if (!full || row.size === null || row.crc32 === null) continue;
+    parts.push({ name: encoder.encode(`${listed.folder}/${unique(itemOf(row).name)}`), crc: row.crc32, size: row.size, full });
+  }
+  const links = rows.filter((row) => row.kind === "LINK" && row.url).map((row) => `${row.variant?.code ? `${row.variant.code}: ` : ""}${row.url}`);
+  if (links.length) {
+    const data = encoder.encode(links.join("\n") + "\n");
+    parts.push({ name: encoder.encode(`${listed.folder}/روابط.txt`), crc: crc32(data), size: data.length, data });
+  }
+
+  let offset = 0;
+  const centrals: Uint8Array[] = [];
+  const locals: Uint8Array[] = [];
+  for (const part of parts) {
+    const entry = zipEntry(part.name, part.crc, part.size, offset);
+    locals.push(entry.local);
+    centrals.push(entry.central);
+    offset += entry.local.length + part.size;
+  }
+  const centralSize = centrals.reduce((sum, entry) => sum + entry.length, 0);
+  const total = offset + centralSize + 22;
+  if (total > ZIP_LIMIT) return "too_large";
+  const end = zipEnd(parts.length, centralSize, offset);
+
+  async function* chunks(): AsyncGenerator<Uint8Array> {
+    for (const [index, part] of parts.entries()) {
+      yield locals[index];
+      if (part.data) yield part.data;
+      else {
+        // The file as uploaded; a file gone from the disk would break the ZIP, so it stops here.
+        let sent = 0;
+        for await (const chunk of createReadStream(part.full!)) {
+          sent += (chunk as Buffer).length;
+          yield chunk as Buffer;
+        }
+        if (sent !== part.size) throw new Error("media file changed on disk");
+      }
+    }
+    yield* centrals;
+    yield end;
+  }
+  const body = Readable.toWeb(Readable.from(chunks())) as ReadableStream<Uint8Array>;
+  return { name: `${listed.folder}.zip`, size: total, body };
+}

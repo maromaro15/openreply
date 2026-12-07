@@ -1102,6 +1102,7 @@ model Product {
   campaigns FacebookCampaign[]
   campaignLinks FacebookCampaignProduct[]
   suggestions KnowledgeSuggestion[]
+  media       ProductMedia[]
 
   @@unique([workspaceId, codeKey])
   @@index([workspaceId, status])
@@ -1130,6 +1131,7 @@ model ProductVariant {
   product Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
   image   ProductImage? @relation("VariantImage", fields: [imageId], references: [id], onDelete: SetNull)
   photos  ProductImage[] @relation("VariantPhotos")
+  media   ProductMedia[]
 
   @@unique([productId, codeKey])
   @@index([workspaceId, codeKey])
@@ -1158,6 +1160,38 @@ model ProductImage {
   mainOf    Product[]        @relation("ProductMainImage")
   variantOf ProductVariant[] @relation("VariantImage")
   variant   ProductVariant?  @relation("VariantPhotos", fields: [variantId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, productId])
+  @@index([variantId])
+}
+
+/// A file of a product's media section (docs/plan-shop-page.md, phase 1), in its original quality.
+/// The bytes are on the server's disk under MEDIA_DIR, not here: videos are too big for the daily
+/// backup. A LINK row is a video on the internet: a url and no file.
+model ProductMedia {
+  id          String   @id @default(cuid())
+  workspaceId String
+  productId   String
+  /// The colour it shows; null for every colour.
+  variantId   String?
+  /// PHOTO, INSTALLED, INSTALL_VIDEO, DEMO_VIDEO or LINK.
+  kind        String
+  /// Its number among the product's files of the same colour and kind: the "01" of its name.
+  seq         Int
+  /// Under MEDIA_DIR, "<shop>/<product>/<colour>-<kind>-<nn>.<ext>". Null for a link.
+  path        String?  @unique
+  url         String?
+  /// Read from the bytes at upload.
+  mimeType    String?
+  size        Int?
+  /// CRC-32 of the bytes, as a signed int: the product's ZIP is written without reading them twice.
+  crc32       Int?
+  /// The name the file had on the phone, a label only.
+  fileName    String?
+  createdAt   DateTime @default(now())
+
+  product Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variant ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
 
   @@index([workspaceId, productId])
   @@index([variantId])

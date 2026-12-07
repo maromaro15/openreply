@@ -63,6 +63,10 @@ services:
     # Migrations first; if they fail the container exits and restarts instead
     # of serving a schema that does not match the code.
     command: ["sh", "-c", "npx prisma migrate deploy && exec npm run start"]
+    volumes:
+      # The products' media section (docs/plan-shop-page.md): original photos and videos.
+      # Not in the daily database backup.
+      - media:/app/data/media
     expose:
       - "3000"
     healthcheck:
@@ -133,6 +137,7 @@ services:
 
 volumes:
   pgdata:
+  media:
   redisdata:
   caddy_data:
   caddy_config:
