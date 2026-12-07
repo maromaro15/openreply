@@ -44,7 +44,7 @@ import { goalCollectsOrder, type CustomerStateValue } from "@/lib/bot/persona";
 import { isOrderReady } from "@/lib/bot/persona-store";
 import { photoQuestion, recognitionPromptLine, yesOrNo, type PhotoAnswer, type Recognition } from "@/lib/catalog/recognize";
 import { IMAGE, parseImageAnalysis, recognizedProductIds } from "./image-recognition";
-import { loadActionProducts, PICTURES, publicBaseUrl, sendBotActions, sendChoiceCards, sendProductPicture } from "./bot-actions-send";
+import { loadActionProducts, PICTURES, publicBaseUrl, sendBotActions, sendChoiceCards, sendProductPicture, sentPictures } from "./bot-actions-send";
 import { colourReply, planActions, speaksOfColours } from "@/lib/bot/actions";
 import { sizeAndPrice } from "@/lib/bot/measure";
 import { postModels } from "@/lib/catalog/models";
@@ -190,8 +190,9 @@ export function toPromptMessages(messages: FacebookMessage[], known?: Map<string
       result.push({ from: "page", by, text: `[sent pictures: ${message.text ?? ""}]` });
       continue;
     }
-    if (message.attachmentType === IMAGE && !message.text) {
-      result.push({ from: "page", by, text: "[sent a picture]" });
+    if (message.attachmentType === IMAGE) {
+      // The bot's photos keep what they show ("<product>: <colour> · صورة 2").
+      result.push({ from: "page", by, text: message.text ? `[sent a picture: ${message.text}]` : "[sent a picture]" });
       continue;
     }
     if (message.text) result.push({ from: "page", by, text: message.text });
@@ -731,6 +732,10 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
         if (asking.recognition.kind === "unsure" && question.ask === "confirm") {
           await sendProductPicture(conversation, asking.recognition.productId);
         }
+        // Two products alike: one picture of each, «هذا ولا هذا؟», chosen with the eyes (the owner, 2026-12-07).
+        if (asking.recognition.kind === "close") {
+          await sendChoiceCards(conversation, asking.recognition.options.map((option) => ({ productId: option.productId, subtitle: "" })));
+        }
         return "asked_photo";
       });
     }
@@ -839,12 +844,16 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
   // It speaks of colours or pictures: every colour in writing with its code,
   // the pictures that can go out, and the code's own questions (colourReply).
   const cardIds = cards.map((card) => card.id);
+  // The pictures this conversation sent, never sent again.
+  // ponytail: read from the messages the bot reads back (BOT_HISTORY_MESSAGES), not the whole thread.
+  let already = new Set<string>();
   if (!askedOwner && speaksOfColours(reply, answer.actions)) {
     const products = await loadActionProducts(conversation.workspaceId);
+    already = sentPictures(history, products);
     const canSend = publicBaseUrl() !== null;
-    const plans = canSend ? planActions(answer.actions, products, cardIds).plans : [];
+    const plans = canSend ? planActions(answer.actions, products, cardIds, already).plans : [];
     // ponytail: if every picture then fails to send, the customer gets no «which colour?» after them.
-    reply = colourReply(reply, { actions: answer.actions, products, plans, preferred: cardIds, french: writesFrench(history), canSend });
+    reply = colourReply(reply, { actions: answer.actions, products, plans, preferred: cardIds, french: writesFrench(history), canSend, sent: already });
   }
 
   // The model took a few seconds: is the conversation still the bot's?
@@ -857,7 +866,7 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
 
   return deliver(reply, orderReady, async () => {
     // The pictures or the comparison it asked for, after its words.
-    if (answer.actions.length && !askedOwner) await sendBotActions(conversation, answer.actions, cardIds, writesFrench(history));
+    if (answer.actions.length && !askedOwner) await sendBotActions(conversation, answer.actions, cardIds, writesFrench(history), already);
     // Several models fit: their pictures, each with its size and price, to choose from.
     if (answer.measured?.kind === "choose") {
       const fitting = answer.measured.productIds.flatMap((id) => catalog.products.filter((product) => product.id === id));

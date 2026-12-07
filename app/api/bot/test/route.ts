@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { jsonError, requireWorkspace } from "@/lib/agency/http";
-import { colourReply, planActions, speaksOfColours } from "@/lib/bot/actions";
+import { colourReply, photoWords, planActions, sentPictureKeys, sentText, speaksOfColours, type ActionPlan } from "@/lib/bot/actions";
 import { answerCustomer } from "@/lib/bot/answer";
 import { handoffText, SYSTEM_REASONS, type BotDecision } from "@/lib/bot/classify";
 import { getBotMaxFullCards } from "@/lib/ai/env";
@@ -31,7 +31,7 @@ const bodySchema = z.object({
   /** The test conversation so far, kept by the browser. */
   history: z
     .array(z.object({ from: z.enum(["customer", "page"]), text: z.string().trim().min(1).max(2000) }))
-    .max(20)
+    .max(40)
     .default([]),
   /** The order details collected so far in this test, as this route returned them. */
   order: z.unknown().optional(),
@@ -135,6 +135,14 @@ export async function POST(request: NextRequest) {
   const choices = answer.measured?.kind === "choose" ? answer.measured.productIds : [];
   const speaks = decision.kind === "reply" && speaksOfColours(decision.text, answer.actions);
   const actionProducts = speaks || (decision.kind === "reply" && choices.length > 0) ? await loadActionProducts(context.workspaceId) : [];
+  // What this test conversation already sent, from the lines the browser keeps, as Messenger reads its rows.
+  const sent = sentPictureKeys(
+    parsed.data.history.flatMap((line) => {
+      const match = line.from === "page" ? /^\[sent (?:pictures|a picture): ([^]*)\]$/.exec(line.text) : null;
+      return match ? [match[1]] : [];
+    }),
+    actionProducts
+  );
   const plans = choices.length
     ? [
         {
@@ -147,7 +155,7 @@ export async function POST(request: NextRequest) {
         },
       ].filter((plan) => plan.cards.length > 0)
     : actionProducts.length
-      ? planActions(answer.actions, actionProducts, cards.map((card) => card.id)).plans
+      ? planActions(answer.actions, actionProducts, cards.map((card) => card.id), sent).plans
       : [];
   // As on Messenger: every colour in writing with its code, the pictures, and the code's own questions.
   if (decision.kind === "reply" && speaks) {
@@ -160,6 +168,7 @@ export async function POST(request: NextRequest) {
         preferred: cards.map((card) => card.id),
         french,
         canSend: true,
+        sent,
       }),
     };
   }
@@ -171,10 +180,13 @@ export async function POST(request: NextRequest) {
           button: LIKE_BUTTON,
           sets: plans.map((plan) => ({
             type: plan.type,
-            cards: plan.cards.map(({ title, subtitle, imagePath }) => ({ title, subtitle, imagePath })),
+            cards: plan.cards.map((card) => ({ title: card.title, subtitle: card.subtitle, imagePath: card.imagePath, kind: ("kind" in card && card.kind) || null })),
+            ...(plan.type === "photos" ? photoWords(plan, french) : {}),
+            /** The lines the browser keeps for the next message, as Messenger stores them. */
+            history: historyLines(plan, french),
           })),
-          /** As on Messenger: after the colours' pictures, which one. */
-          question: plans.some((plan) => plan.type === "colours") ? colourQuestion(french) : null,
+          /** As on Messenger: after one colour's photos, whether they like it; after the colours' pictures, which one. */
+          question: photosOf(plans) ? photoWords(photosOf(plans)!, french).question : plans.some((plan) => plan.type === "colours") ? colourQuestion(french) : null,
         }
       : null;
 
@@ -198,4 +210,21 @@ export async function POST(request: NextRequest) {
       voiceExamples: voice?.examples.length ?? 0,
     },
   });
+}
+
+const photosOf = (plans: { type: string }[]) => plans.find((plan): plan is Extract<ActionPlan, { type: "photos" }> => plan.type === "photos");
+
+/** What Messenger stores for a set of pictures (lib/facebook/bot-actions-send.ts), as the bot reads it back. */
+function historyLines(plan: Omit<ActionPlan, "cards"> & { cards: { title: string; subtitle: string | null; kind?: string }[] }, french: boolean): string[] {
+  if (plan.type === "compare") return [`[sent pictures: ${plan.cards.map((card) => card.title).join(" · ")}]`.slice(0, 2000)];
+  if (plan.type === "colours") return [`[sent pictures: ${sentText(plan.cards[0]?.subtitle ?? "", plan.cards.map((card) => card.title))}]`.slice(0, 2000)];
+  const words = photoWords(plan as Extract<ActionPlan, { type: "photos" }>, french);
+  const firstInstalled = plan.cards.find((card) => card.kind === "INSTALLED");
+  return [
+    words.intro,
+    ...plan.cards.flatMap((card) => [
+      ...(card === firstInstalled && words.installed ? [words.installed] : []),
+      `[sent a picture: ${sentText(card.subtitle ?? "", [card.title])}]`,
+    ]),
+  ];
 }

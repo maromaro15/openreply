@@ -42,7 +42,7 @@ const db = vi.hoisted(() => ({
 const graph = vi.hoisted(() => ({ sendMessage: vi.fn(), getMessengerProfileName: vi.fn() }));
 const ai = vi.hoisted(() => ({ generateJson: vi.fn() }));
 const queue = vi.hoisted(() => ({ add: vi.fn() }));
-const pictures = vi.hoisted(() => ({ sendBotActions: vi.fn(), sendProductPicture: vi.fn() }));
+const pictures = vi.hoisted(() => ({ sendBotActions: vi.fn(), sendProductPicture: vi.fn(), sendChoiceCards: vi.fn() }));
 
 vi.mock("@/lib/db/client", () => ({ prisma: db }));
 vi.mock("@/lib/facebook/graph", async (importOriginal) => ({
@@ -874,12 +874,13 @@ describe("a photo without a code: the bot asks in its own fixed words", () => {
     expect(marks()).toEqual([[{ where: { id: "msg_m_in_2" }, data: { imageAnalysis: { status: "DONE", recognition: UNSURE, usage, asked: "confirm" } } }]]);
   });
 
-  it("two close products: asks for the code written in the post, and sends no picture", async () => {
+  it("two close products: «هذا ولا هذا؟» with a picture of each, or the code written in the post", async () => {
     s.pending = [photo(CLOSE)];
     s.history = [...s.pending];
     await expect(processBotReplyJob(job())).resolves.toBe("asked_photo");
-    expect(said()).toEqual(["ما قدرتش نفرّق بين «Papier peint 3D» و«Lambris PVC» من الصورة. ابعثلي الكود المكتوب في المنشور."]);
+    expect(said()).toEqual(["ما قدرتش نفرّق بين «Papier peint 3D» و«Lambris PVC» من الصورة: هذا ولا هذا؟ اضغط «نحب هذا» تحت الصورة تاعو، ولا ابعثلي الكود المكتوب في المنشور."]);
     expect(pictures.sendProductPicture).not.toHaveBeenCalled();
+    expect(pictures.sendChoiceCards).toHaveBeenCalledWith(expect.objectContaining({ id: "conv_1" }), CLOSE.options.map((option) => ({ productId: option.productId, subtitle: "" })));
     expect(ai.generateJson).not.toHaveBeenCalled();
     expect(marks()[0][0]).toMatchObject({ data: { imageAnalysis: { asked: "code" } } });
   });
@@ -1079,7 +1080,7 @@ describe("the bot's pictures (phase 13)", () => {
   it("sends the pictures it asked for, after its words", async () => {
     says({ actions: COLOURS });
     await expect(processBotReplyJob(job())).resolves.toBe("replied");
-    expect(pictures.sendBotActions).toHaveBeenCalledWith(expect.objectContaining({ id: "conv_1", psid: "psid_1" }), COLOURS, expect.any(Array), false);
+    expect(pictures.sendBotActions).toHaveBeenCalledWith(expect.objectContaining({ id: "conv_1", psid: "psid_1" }), COLOURS, expect.any(Array), false, expect.any(Set));
     expect(graph.sendMessage.mock.invocationCallOrder[0]).toBeLessThan(pictures.sendBotActions.mock.invocationCallOrder[0]);
   });
 

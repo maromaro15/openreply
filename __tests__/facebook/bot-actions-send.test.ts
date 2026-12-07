@@ -20,7 +20,7 @@ vi.mock("@/lib/facebook/templates-send", async (importOriginal) => ({
 
 import { FacebookApiError } from "../../lib/facebook/graph";
 import { decodePostbackPayload } from "../../lib/facebook/postbacks";
-import { colourQuestion, sendBotActions, sendProductPicture } from "../../lib/facebook/bot-actions-send";
+import { colourQuestion, loadActionProducts, sendBotActions, sendProductPicture, sentPictures } from "../../lib/facebook/bot-actions-send";
 
 const conversation = {
   id: "conv_1", workspaceId: "ws_a", psid: "psid_1",
@@ -33,6 +33,7 @@ const PRODUCT = {
     { code: "12-04", name: "Gris", available: true, image: { publicId: "G".repeat(32) } },
     { code: "12-01", name: "Blanc", available: true, image: { publicId: "B".repeat(32) } },
   ],
+  media: [] as unknown[],
 };
 
 beforeEach(() => {
@@ -60,7 +61,7 @@ describe("the bot's pictures", () => {
     expect(elements[0].buttons[0].title).toBe("نحب هذا");
     // Stored for the inbox and the echo, answering no message: the reply alone counts towards the hourly cap.
     const row = db.facebookMessage.create.mock.calls[0][0].data;
-    expect(row).toMatchObject({ author: "BOT", text: "12-04 Gris · 12-01 Blanc", attachmentType: "template", sendStatus: "PENDING" });
+    expect(row).toMatchObject({ author: "BOT", text: "Papier peint 3D: 12-04 Gris · 12-01 Blanc", attachmentType: "template", sendStatus: "PENDING" });
     expect(row.replyToMid).toBeUndefined();
     expect(db.facebookMessage.updateMany).toHaveBeenCalledWith({ where: { id: "row_1", mid: null }, data: { mid: "m_t1" } });
     expect(db.product.findMany.mock.calls[0][0].where).toEqual({ workspaceId: "ws_a", status: "ACTIVE" });
@@ -68,6 +69,34 @@ describe("the bot's pictures", () => {
     expect(send.sendMessage.mock.calls.map((call) => call[2].text)).toEqual(["واش من لون عجبك؟ اضغط «نحب هذا» تحت الصورة تاعو، ولا قولي الكود."]);
     expect(send.sendTemplateMessage.mock.invocationCallOrder[0]).toBeLessThan(send.sendMessage.mock.invocationCallOrder[0]);
     expect(db.facebookMessage.create.mock.calls[1][0].data).toMatchObject({ author: "BOT", text: colourQuestion(false), attachmentType: null });
+  });
+
+  it("one colour's photos at full size, one by one, in the shop's words, never one the conversation sent", async () => {
+    const media = (code: string, kind: string, seq: number, id: string) => ({ kind, seq, variant: { code }, image: { publicId: id.repeat(32) } });
+    db.product.findMany.mockResolvedValue([
+      { ...PRODUCT, media: [media("12-04", "PHOTO", 1, "G"), media("12-04", "PHOTO", 2, "H"), media("12-04", "PHOTO", 3, "I"), media("12-04", "INSTALLED", 1, "J")] },
+    ]);
+    // The grey card went out with the colours: its photo 01 is not sent again.
+    const already = sentPictures(
+      [{ direction: "OUTBOUND", attachmentType: "template", text: "Papier peint 3D: 12-04 Gris · 12-01 Blanc", sendStatus: "SENT" }],
+      await loadActionProducts("ws_a")
+    );
+    const result = await sendBotActions(conversation, [{ type: "send_photos", product: "WP-12", colours: ["12-04"] }], [], false, already);
+    expect(result).toEqual({ sent: 3, dropped: 0 });
+    expect(db.product.findMany.mock.calls[0][0].select.media).toMatchObject({ where: { kind: { in: ["PHOTO", "INSTALLED"] }, imageId: { not: null } } });
+    const rows = db.facebookMessage.create.mock.calls.map((call) => [call[0].data.text, call[0].data.attachmentType, call[0].data.attachmentUrl]);
+    expect(rows).toEqual([
+      ["هاو 12-04 Gris من قريب، هكا يبان من كل زاوية 👇", null, null],
+      ["Papier peint 3D: 12-04 Gris — صورة 2", "image", `https://app.lina.dz/api/public/media/${"H".repeat(32)}`],
+      ["Papier peint 3D: 12-04 Gris — صورة 3", "image", `https://app.lina.dz/api/public/media/${"I".repeat(32)}`],
+      ["وهكا يبان مركّب عند واحد من الزبائن 👇", null, null],
+      ["Papier peint 3D: 12-04 Gris — مركّب 1", "image", `https://app.lina.dz/api/public/media/${"J".repeat(32)}`],
+      ["عجبك 12-04 Gris؟", null, null],
+    ]);
+    // Each photo is a plain picture, not a card: the customer sees it whole.
+    expect(send.sendTemplateMessage.mock.calls[0][2].message).toEqual({ attachment: { type: "image", payload: { url: `https://app.lina.dz/api/public/media/${"H".repeat(32)}`, is_reusable: true } } });
+    // No «which colour?» after one colour's photos.
+    expect(send.sendMessage.mock.calls.map((call) => call[2].text)).not.toContain(colourQuestion(false));
   });
 
   it("asks which colour in French to a customer who writes in Latin letters, and never after a comparison or nothing sent", async () => {
@@ -105,7 +134,7 @@ describe("the bot's pictures", () => {
     expect(send.sendMessage.mock.invocationCallOrder[0]).toBeLessThan(send.sendTemplateMessage.mock.invocationCallOrder[1]);
     const rows = db.facebookMessage.create.mock.calls.map((call) => call[0].data);
     expect(rows.map((row) => [row.text, row.attachmentType, row.attachmentUrl])).toEqual([
-      ["12-04 Gris · 12-01 Blanc", "template", null],
+      ["Papier peint 3D: 12-04 Gris · 12-01 Blanc", "template", null],
       ["12-04 Gris", null, null],
       [null, "image", grey],
       ["12-01 Blanc", null, null],

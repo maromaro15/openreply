@@ -282,7 +282,8 @@ export async function storeMedia(
       },
       include: { variant: { select: { code: true } } },
     });
-    if (!input.imageId && input.kind === "PHOTO") {
+    // Installed photos too: they sell the most, and the copy has no EXIF, so no GPS of the customer's home.
+    if (!input.imageId && (input.kind === "PHOTO" || input.kind === "INSTALLED")) {
       await makeBotCopy(workspaceId, row).catch((error) => console.error("[media] bot copy failed:", error));
     }
     await syncBotImages(workspaceId, productId);
@@ -297,7 +298,8 @@ export async function storeMedia(
 const MAX_COPY_BYTES = 40 * 1024 * 1024;
 
 /**
- * The bot's copy of a new photo: 1600 px, JPEG, no EXIF (`processIntakeImage`),
+ * The bot's copy of a new photo, from an angle or installed at a customer's:
+ * 1600 px, JPEG, no EXIF and so no GPS (`processIntakeImage`),
  * public by its publicId so Messenger can fetch it. None for a HEIC the server
  * cannot decode: the bot takes the next photo.
  */

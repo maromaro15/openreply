@@ -7,6 +7,7 @@
  * must never turn into a confident price for the wrong colour. A product
  * recognised by its picture alone is always a question first.
  */
+import { LIKE_BUTTON } from "@/lib/bot/labels";
 import type { ImageMatch, ImageReading } from "@/lib/ai/vision";
 import { foldText, MAX_CODE_LENGTH, normalizeCode } from "./codes";
 import type { CodeMatch } from "./products";
@@ -200,7 +201,7 @@ export function recognitionPromptLine(recognition: Recognition, answer?: PhotoAn
     case "unsure":
       return `The customer's photo may show ${quoted(recognition.productName)}, and the customer is asked to confirm it: it is that product only once they say so. If they say it is not, ask for the code written in the post and suggest no other product. ${COLOUR_NOT_SEEN}`;
     case "close":
-      return `The customer's photo could be ${joinOr(recognition.options.map((option) => quoted(option.productName)))} and the pictures cannot tell which: the customer is asked for the code written in the post. Without a code, hand off.`;
+      return `The customer's photo could be ${joinOr(recognition.options.map((option) => quoted(option.productName)))} and the pictures cannot tell which: the customer was shown both and asked which one, or the code written in the post. Without an answer, hand off.`;
     case "none":
       return "The product in the customer's photo was not recognised: the customer is asked for the code written in the post. Without a code or a product name, hand off.";
     case "other":
@@ -252,8 +253,8 @@ export function photoQuestion(recognition: Recognition, french = false): { ask: 
       return {
         ask: "code",
         text: french
-          ? `Je n'arrive pas à distinguer ${a} et ${b} sur la photo. Envoyez-moi le code écrit dans la publication.`
-          : `ما قدرتش نفرّق بين ${a} و${b} من الصورة. ابعثلي الكود المكتوب في المنشور.`,
+          ? `Je n'arrive pas à distinguer ${a} et ${b} sur la photo : c'est lequel ? Appuyez sur «${LIKE_BUTTON}» sous sa photo, ou envoyez-moi le code écrit dans la publication.`
+          : `ما قدرتش نفرّق بين ${a} و${b} من الصورة: هذا ولا هذا؟ اضغط «${LIKE_BUTTON}» تحت الصورة تاعو، ولا ابعثلي الكود المكتوب في المنشور.`,
       };
     }
     case "none":

@@ -24,7 +24,15 @@ type OrderLine = { field: OrderFieldValue | "PRODUCT"; value: string };
 type Pictures = {
   onMessenger: boolean;
   button: string;
-  sets: { type: "colours" | "compare"; cards: { title: string; subtitle: string | null; imagePath: string }[] }[];
+  sets: {
+    type: "colours" | "compare" | "photos";
+    cards: { title: string; subtitle: string | null; imagePath: string; kind: "PHOTO" | "INSTALLED" | null }[];
+    /** One colour's photos: the bot's words before them and before the installed ones. */
+    intro?: string;
+    installed?: string | null;
+    /** What the browser keeps for the next message, as Messenger stores it. */
+    history?: string[];
+  }[];
   /** After the colours' pictures, as on Messenger: which one. */
   question: string | null;
 };
@@ -67,25 +75,45 @@ function CustomerNote({ turn }: { turn: Extract<Turn, { from: "bot" }> }) {
   );
 }
 
+/** One message of the bot's own, as the chat shows its replies. */
+function BotBubble({ text }: { text: string }) {
+  const { t } = useFbI18n();
+  return (
+    <div className="max-w-full rounded-lg bg-foreground px-3 py-2 text-sm text-white">
+      <p dir="auto" className="whitespace-pre-wrap">{text}</p>
+      <p className="mt-1 text-[10px] text-white/75">{t("Bot")}</p>
+    </div>
+  );
+}
+
 /** The cards it would send after its words, then its question, as Messenger would show them. */
 function PicturesNote({ pictures }: { pictures: Pictures }) {
   const { t } = useFbI18n();
   return (
     <div className="flex w-full max-w-[80%] flex-col items-end space-y-2">
-      {pictures.sets.map((set, index) => (
-        <div key={index} className="w-full min-w-0 space-y-1">
-          <p className="text-[11px] text-muted">
-            {set.type === "compare" ? t("Then a comparison, {count} cards:", { count: set.cards.length }) : t("Then the colours, {count} pictures:", { count: set.cards.length })}
-          </p>
-          <PictureCards cards={set.cards} button={pictures.button} />
-        </div>
-      ))}
-      {pictures.question && (
-        <div className="max-w-full rounded-lg bg-foreground px-3 py-2 text-sm text-white">
-          <p dir="auto" className="whitespace-pre-wrap">{pictures.question}</p>
-          <p className="mt-1 text-[10px] text-white/75">{t("Bot")}</p>
-        </div>
+      {pictures.sets.map((set, index) =>
+        set.type === "photos" ? (
+          <div key={index} className="w-full min-w-0 space-y-1">
+            <p className="text-[11px] text-muted">{t("Then one colour's photos, {count} pictures:", { count: set.cards.length })}</p>
+            {set.intro && <BotBubble text={set.intro} />}
+            {set.cards.map((card, at) => (
+              <div key={at} className="space-y-1">
+                {card.kind === "INSTALLED" && set.installed && set.cards.findIndex((each) => each.kind === "INSTALLED") === at && <BotBubble text={set.installed} />}
+                {/* eslint-disable-next-line @next/next/no-img-element -- the bot's own public copy, as Messenger shows it */}
+                <img src={card.imagePath} alt={card.title} className="w-full rounded-lg border border-border object-contain" loading="lazy" />
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div key={index} className="w-full min-w-0 space-y-1">
+            <p className="text-[11px] text-muted">
+              {set.type === "compare" ? t("Then a comparison, {count} cards:", { count: set.cards.length }) : t("Then the colours, {count} pictures:", { count: set.cards.length })}
+            </p>
+            <PictureCards cards={set.cards} button={pictures.button} />
+          </div>
+        )
       )}
+      {pictures.question && <BotBubble text={pictures.question} />}
       {!pictures.onMessenger && (
         <p className="text-[11px] text-warning">{t("On Messenger, pictures go out only once the app runs on a public https address.")}</p>
       )}
@@ -124,10 +152,12 @@ export default function BotTester({ botEnabled, aiConfigured }: { botEnabled: bo
         : turn.decision.kind === "reply"
           ? [
               { from: "page", text: turn.decision.text },
-              ...(turn.pictures?.sets ?? []).map((set) => ({
-                from: "page" as const,
-                text: `[sent pictures: ${set.cards.map((card) => card.title).join(" · ")}]`.slice(0, 2000),
-              })),
+              ...(turn.pictures?.sets ?? []).flatMap((set) =>
+                (set.history ?? [`[sent pictures: ${set.cards.map((card) => card.title).join(" · ")}]`]).map((text) => ({
+                  from: "page" as const,
+                  text: text.slice(0, 2000),
+                }))
+              ),
               ...(turn.pictures?.question ? [{ from: "page" as const, text: turn.pictures.question }] : []),
             ]
           : []
@@ -140,7 +170,7 @@ export default function BotTester({ botEnabled, aiConfigured }: { botEnabled: bo
       const response = await fetch("/api/bot/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message, history: history.slice(-20), order, ...(campaignId ? { campaignId } : {}) }),
+        body: JSON.stringify({ message, history: history.slice(-40), order, ...(campaignId ? { campaignId } : {}) }),
       });
       const payload = await response.json().catch(() => null);
       if (!response.ok || !payload?.success) {

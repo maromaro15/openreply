@@ -10,7 +10,7 @@
 import { prisma } from "@/lib/db/client";
 import { getBaseUrl } from "@/lib/env";
 import { isButtonUrl } from "@/lib/alerts/message";
-import { planActions, type ActionCard, type ActionPlan, type ActionProduct } from "@/lib/bot/actions";
+import { photoWords, planActions, sentPictureKeys, sentText, type ActionCard, type ActionPlan, type ActionProduct, type PhotoKind } from "@/lib/bot/actions";
 import { cleanAttributeValues } from "@/lib/catalog/attributes";
 import { publicImagePath } from "@/lib/catalog/images";
 import type { FacebookConversation, FacebookPage } from "@/app/generated/prisma/client";
@@ -60,6 +60,12 @@ export async function loadActionProducts(workspaceId: string): Promise<ActionPro
           orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
           select: { code: true, name: true, available: true, image: { select: { publicId: true } } },
         },
+        // The media section's photos with a copy for the bot (lib/catalog/media.ts), 01 first.
+        media: {
+          where: { kind: { in: ["PHOTO", "INSTALLED"] }, imageId: { not: null } },
+          orderBy: [{ seq: "asc" }, { createdAt: "asc" }],
+          select: { kind: true, seq: true, variant: { select: { code: true } }, image: { select: { publicId: true } } },
+        },
       },
     }),
   ]);
@@ -88,6 +94,9 @@ export async function loadActionProducts(workspaceId: string): Promise<ActionPro
         available: variant.available,
         imagePath: variant.image ? publicImagePath(variant.image.publicId) : null,
       })),
+      photos: (product.media ?? []).flatMap((media) =>
+        media.image ? [{ variantCode: media.variant?.code ?? null, kind: media.kind as PhotoKind, seq: media.seq, imagePath: publicImagePath(media.image.publicId) }] : []
+      ),
     };
   });
 }
@@ -113,6 +122,24 @@ function cardsOf(plan: ActionPlan, base: string): TemplateCard[] {
 }
 
 type Row = { text: string | null; attachmentType: string | null; attachmentUrl?: string };
+
+/** One photo the bot sent at full size: its row keeps what it was ("<product>: <title>"). */
+const PHOTO = "image";
+
+/**
+ * The pictures this conversation already sent, read from its stored rows:
+ * the carousels and the bot's photos that did not fail (sentPictureKeys).
+ */
+export function sentPictures(
+  messages: { direction: string; attachmentType: string | null; text: string | null; sendStatus: string | null }[],
+  products: ActionProduct[]
+): Set<string> {
+  const texts = messages
+    .filter((message) => message.direction === "OUTBOUND" && message.sendStatus !== "FAILED" && message.text)
+    .filter((message) => message.attachmentType === PICTURES || message.attachmentType === PHOTO)
+    .map((message) => message.text!);
+  return sentPictureKeys(texts, products);
+}
 
 /**
  * One stored outbound row per Messenger message, so the inbox and the echoes
@@ -192,7 +219,9 @@ export async function sendBotActions(
   /** The products this conversation is about: a name several products share is one of these. */
   preferred: string[] = [],
   /** The customer writes in Latin letters: the question after the colours in French. */
-  french = false
+  french = false,
+  /** What the conversation already sent (sentPictures): never sent again. */
+  already: Set<string> = new Set()
 ): Promise<{ sent: number; dropped: number }> {
   if (!Array.isArray(rawActions) || rawActions.length === 0) return { sent: 0, dropped: 0 };
   const base = publicBaseUrl();
@@ -204,7 +233,7 @@ export async function sendBotActions(
   let token: string;
   try {
     token = pageToken(conversation.page);
-    planned = planActions(rawActions, await loadActionProducts(conversation.workspaceId), preferred);
+    planned = planActions(rawActions, await loadActionProducts(conversation.workspaceId), preferred, already);
   } catch (error) {
     // The reply is out and the job must go on (an order may be ready): no pictures this time.
     console.warn(`[Facebook bot] ${conversation.id}: actions skipped:`, error instanceof Error ? error.message : error);
@@ -212,9 +241,9 @@ export async function sendBotActions(
   }
   const { plans, dropped } = planned;
   if (dropped.length) console.log(`[Facebook bot] ${conversation.id}: actions dropped`, dropped);
-  const sent = await sendPlans(conversation, token, base, plans);
-  // The colours are out: which one, after their pictures.
-  if (sent > 0 && plans.some((plan) => plan.type === "colours")) {
+  const sent = await sendPlans(conversation, token, base, plans, french);
+  // The colours are out: which one, after their pictures. After one colour's photos, sendPlans asked.
+  if (sent > 0 && plans.some((plan) => plan.type === "colours") && !plans.some((plan) => plan.type === "photos")) {
     const text = colourQuestion(french);
     await sendTracked(conversation, { text, attachmentType: null }, (metadata) =>
       sendMessage(conversation.page.pageId, token, { psid: conversation.psid, text, metadata }).then((result) => result.message_id ?? null)
@@ -249,7 +278,7 @@ export async function sendChoiceCards(conversation: Conversation, choices: { pro
 }
 
 /** The plans' carousels, in order; how many went out. Stops at the first failure. */
-async function sendPlans(conversation: Conversation, token: string, base: string, plans: ActionPlan[]): Promise<number> {
+async function sendPlans(conversation: Conversation, token: string, base: string, plans: ActionPlan[], french = false): Promise<number> {
   const { pageId } = conversation.page;
   const psid = conversation.psid;
   const sendCards = (message: Parameters<typeof sendTemplateMessage>[2]["message"]) => (metadata: string) =>
@@ -260,16 +289,41 @@ async function sendPlans(conversation: Conversation, token: string, base: string
     console.warn(`[Facebook bot] ${conversation.id}: actions stopped:`, error instanceof Error ? error.message : error);
     return sent;
   };
+  const say = (text: string) =>
+    sendTracked(conversation, { text, attachmentType: null }, (metadata) =>
+      sendMessage(pageId, token, { psid, text, metadata }).then((result) => result.message_id ?? null)
+    );
   for (const plan of plans) {
+    if (plan.type === "photos") {
+      // One colour's photos at full size, one message each, in the shop's words around them (the owner, 2026-12-07).
+      const words = photoWords(plan, french);
+      try {
+        await say(words.intro);
+        for (const card of plan.cards) {
+          if (card.kind === "INSTALLED" && words.installed && card === plan.cards.find((each) => each.kind === "INSTALLED")) await say(words.installed);
+          const url = `${base}${card.imagePath}`;
+          await sendTracked(
+            conversation,
+            { text: sentText(card.subtitle ?? "", [card.title]), attachmentType: PHOTO, attachmentUrl: url },
+            sendCards(buildImageAttachment(url))
+          );
+          sent += 1;
+        }
+        await say(words.question);
+      } catch (error) {
+        return stop(error);
+      }
+      continue;
+    }
     const cards = cardsOf(plan, base);
     const messages = buildGenericTemplates(cards);
     let index = 0;
     for (; index < messages.length; index++) {
-      const titles = messages[index].attachment.payload.elements
-        .map((element) => (element as { title?: string }).title ?? "")
-        .join(" · ");
+      const titles = messages[index].attachment.payload.elements.map((element) => (element as { title?: string }).title ?? "");
+      // A colour's cards say whose they are: the conversation knows which were sent (sentPictures).
+      const text = plan.type === "colours" ? sentText(plan.cards[0]?.subtitle ?? "", titles) : titles.join(" · ");
       try {
-        await sendTracked(conversation, { text: titles, attachmentType: PICTURES }, sendCards(messages[index]));
+        await sendTracked(conversation, { text, attachmentType: PICTURES }, sendCards(messages[index]));
         sent += 1;
       } catch (error) {
         if (!(error instanceof FacebookApiError) || error.kind !== "invalid_request") return stop(error);

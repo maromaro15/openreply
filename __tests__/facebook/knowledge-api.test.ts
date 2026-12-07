@@ -346,9 +346,11 @@ describe("/api/bot/test", () => {
       {
         type: "compare",
         cards: [
-          { title: "Moquette 2 m", subtitle: "25 متر × 2 متر، 1050 دج للمتر المربع", imagePath: `/api/public/media/${"A".repeat(32)}` },
-          { title: "Moquette 4 m", subtitle: "25 متر × 4 متر، 1050 دج للمتر المربع", imagePath: `/api/public/media/${"B".repeat(32)}` },
+          { title: "Moquette 2 m", subtitle: "25 متر × 2 متر، 1050 دج للمتر المربع", imagePath: `/api/public/media/${"A".repeat(32)}`, kind: null },
+          { title: "Moquette 4 m", subtitle: "25 متر × 4 متر، 1050 دج للمتر المربع", imagePath: `/api/public/media/${"B".repeat(32)}`, kind: null },
         ],
+        // What the browser keeps for the next message, as Messenger stores it.
+        history: ["[sent pictures: Moquette 2 m · Moquette 4 m]"],
       },
     ]);
     expect(ai.generateJson.mock.calls[0][0].systemInstruction).toContain("## THE POST'S MODELS");
@@ -357,6 +359,6 @@ describe("/api/bot/test", () => {
   it("validates the question", async () => {
     expect((await ask({ message: "" })).status).toBe(400);
     expect((await ask({ message: "x".repeat(1001) })).status).toBe(400);
-    expect((await ask({ message: "ok", history: Array(21).fill({ from: "customer", text: "x" }) })).status).toBe(400);
+    expect((await ask({ message: "ok", history: Array(41).fill({ from: "customer", text: "x" }) })).status).toBe(400);
   });
 });

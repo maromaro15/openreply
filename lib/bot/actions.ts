@@ -24,24 +24,24 @@ export const ACTIONS_RESPONSE_SCHEMA: Record<string, unknown> = {
     properties: {
       type: {
         type: "STRING",
-        enum: ["list_colours", "send_colours", "compare"],
+        enum: ["send_colours", "send_photos", "compare"],
         description:
-          "list_colours: the system writes every colour of one product, then offers its pictures; send_colours: pictures of colours of one product; compare: one carousel card per product, for a customer hesitating between products",
+          "send_colours: one picture per colour of one product; send_photos: the photos of one colour (or of the product) not sent yet, a few at a time; compare: one carousel card per product, for a customer hesitating between products or when you are not sure which one they mean",
       },
       product: {
         type: "STRING",
-        description: "list_colours and send_colours: the product's name or code exactly as in the PRODUCT CATALOG; empty for compare",
+        description: "send_colours and send_photos: the product's name or code exactly as in the PRODUCT CATALOG; empty for compare",
       },
       colours: {
         type: "ARRAY",
         items: { type: "STRING" },
         description:
-          "send_colours: the colour codes as in the PRODUCT CATALOG, or an empty list for all its colours; empty for compare",
+          "send_colours: the colour codes as in the PRODUCT CATALOG, or an empty list for all its colours; send_photos: the one colour's code, or an empty list for the product's general photos; empty for compare",
       },
       products: {
         type: "ARRAY",
         items: { type: "STRING" },
-        description: "compare: two or more product names or codes exactly as in the PRODUCT CATALOG; empty for send_colours",
+        description: "compare: two or more product names or codes exactly as in the PRODUCT CATALOG; empty otherwise",
       },
     },
     required: ["type"],
@@ -64,7 +64,15 @@ export interface ActionProduct {
   /** "Label: value" of its first attributes, already formatted, in template order. */
   highlights: string[];
   variants: { code: string; name: string | null; available: boolean; imagePath: string | null }[];
+  /**
+   * The media section's photos that have a copy for the bot, in order (01 first): a colour's
+   * (`variantCode`) or the product's own (null). Installed photos are at customers' homes,
+   * their copies without EXIF or GPS.
+   */
+  photos?: { variantCode: string | null; kind: PhotoKind; seq: number; imagePath: string }[];
 }
+
+export type PhotoKind = "PHOTO" | "INSTALLED";
 
 export type ActionCard = {
   title: string;
@@ -73,9 +81,19 @@ export type ActionCard = {
   productId: string;
   variantCode: string | null;
   landingUrl: string | null;
+  /** A photo of send_photos: from an angle, or installed at a customer's. */
+  kind?: PhotoKind;
 };
 
-export type ActionPlan = { type: "colours"; productId: string; cards: ActionCard[] } | { type: "compare"; cards: ActionCard[] };
+export type ActionPlan =
+  | { type: "colours"; productId: string; cards: ActionCard[] }
+  | { type: "compare"; cards: ActionCard[] }
+  /**
+   * One colour's photos (or the product's), sent one by one at full size. `colour`: the colour's
+   * title, or the product's name; `first`: none of its photos went out before; `more`: how many
+   * are left for the next time.
+   */
+  | { type: "photos"; productId: string; colour: string; first: boolean; more: number; cards: ActionCard[] };
 
 export type DroppedAction = { reason: string; detail: string };
 
@@ -85,6 +103,8 @@ export const ACTION_LIMITS = {
   compareMin: 2,
   compareMax: 10,
   coloursMax: 20,
+  /** One colour's photos in one reply: enough to see it, not a flood (the owner, 2026-12-07). */
+  photosPerReply: 4,
 } as const;
 
 /** Messenger's generic template cuts titles and subtitles past this. */
@@ -239,11 +259,16 @@ function imageOf(path: unknown): string | null {
 
 // ─── Cards ──────────────────────────────────────────────────────────────────
 
-function colourCard(product: ActionProduct, variant: Variant, imagePath: string): ActionCard {
+/** A colour's title on its card: "<code> <name>". */
+function colourTitle(variant: Variant): string {
   const code = oneLine(variant.code);
   const name = oneLine(variant.name);
+  return cut(name ? `${code} ${name}` : code, CARD_TEXT_MAX);
+}
+
+function colourCard(product: ActionProduct, variant: Variant, imagePath: string): ActionCard {
   return {
-    title: cut(name ? `${code} ${name}` : code, CARD_TEXT_MAX),
+    title: colourTitle(variant),
     subtitle: cut(oneLine(product.name), CARD_TEXT_MAX) || null,
     imagePath,
     productId: product.id,
@@ -279,6 +304,113 @@ function compareCard(product: ActionProduct, imagePath: string): ActionCard {
   };
 }
 
+// ─── What the conversation already sent ─────────────────────────────────────
+
+/**
+ * How a sent picture is written down: in the stored row of a carousel
+ * ("<product>: <title> · <title>") or of one photo ("<product>: <title>"),
+ * which the inbox shows and the model reads back as "[sent pictures: …]".
+ */
+export function sentText(productName: string, titles: string[]): string {
+  return `${oneLine(productName)}: ${titles.join(" · ")}`;
+}
+
+/**
+ * The pictures a conversation already sent, from those texts: "<product id>|<title>",
+ * or "*|<title>" for a carousel written before the product's name was (2026-12-07).
+ */
+export function sentPictureKeys(texts: string[], products: ActionProduct[]): Set<string> {
+  const keys = new Set<string>();
+  const named = [...(Array.isArray(products) ? products : [])]
+    .map((product) => ({ id: product.id, prefix: `${oneLine(product.name)}: ` }))
+    .filter((product) => product.prefix.length > 2)
+    // The longest name first: «باركي س ب س» before «باركي».
+    .sort((a, b) => b.prefix.length - a.prefix.length);
+  for (const raw of texts) {
+    const text = oneLine(raw);
+    if (!text) continue;
+    const product = named.find((candidate) => text.startsWith(candidate.prefix));
+    const titles = (product ? text.slice(product.prefix.length) : text).split(" · ");
+    for (const title of titles) if (title.trim()) keys.add(`${product?.id ?? "*"}|${title.trim()}`);
+  }
+  return keys;
+}
+
+const wasSent = (sent: Set<string>, productId: string, title: string) => sent.has(`${productId}|${title}`) || sent.has(`*|${title}`);
+
+
+/**
+ * The photos of send_photos: the colour's (the product's general ones when no
+ * colour is named, then every colour's), the angles before the installed
+ * ones, each in its order. Without a photo in the media section, the colour's
+ * own picture. Those the conversation sent are left out: by their title, and
+ * the colour's picture when its card went out.
+ */
+function photoPlan(product: ActionProduct, variant: Variant | null, sent: Set<string>): Extract<ActionPlan, { type: "photos" }> | { reason: string } {
+  const variants = variantsOf(product);
+  const photos = Array.isArray(product.photos) ? product.photos : [];
+  const ofColour = (code: string | null) =>
+    photos.filter((photo) => (code === null ? photo.variantCode === null : photo.variantCode !== null && codeKey(oneLine(photo.variantCode)) === codeKey(oneLine(code))));
+  const groups: { variant: Variant | null; photos: typeof photos }[] = variant
+    ? [{ variant, photos: ofColour(variant.code) }]
+    : [{ variant: null, photos: ofColour(null) }, ...variants.map((each) => ({ variant: each, photos: ofColour(each.code) }))];
+  const candidates: (ActionCard & { kind: PhotoKind; title: string })[] = [];
+  for (const group of groups) {
+    const own = group.photos.length
+      ? group.photos
+      : group.variant && imageOf(group.variant.imagePath)
+        ? [{ variantCode: group.variant.code, kind: "PHOTO" as const, seq: 1, imagePath: imageOf(group.variant.imagePath)! }]
+        : [];
+    const head = group.variant ? colourTitle(group.variant) : oneLine(product.name);
+    const cardSent = group.variant !== null && wasSent(sent, product.id, head);
+    for (const kind of ["PHOTO", "INSTALLED"] as const) {
+      for (const photo of own.filter((each) => each.kind === kind && imageOf(each.imagePath))) {
+        // " — ", not " · ": a carousel's titles are joined by " · " (sentText).
+        const title = cut(`${head} — ${kind === "INSTALLED" ? "مركّب" : "صورة"} ${photo.seq}`, CARD_TEXT_MAX);
+        const imagePath = imageOf(photo.imagePath)!;
+        // The colour's card was this very picture.
+        if (wasSent(sent, product.id, title) || (cardSent && imagePath === imageOf(group.variant?.imagePath))) continue;
+        candidates.push({ title, subtitle: cut(oneLine(product.name), CARD_TEXT_MAX) || null, imagePath, productId: product.id, variantCode: group.variant?.code ?? null, landingUrl: oneLine(product.landingUrl) || null, kind });
+      }
+    }
+  }
+  const any = groups.some((group) => group.photos.length || (group.variant && imageOf(group.variant.imagePath)));
+  if (!candidates.length) return { reason: any ? "all_sent" : "no_image" };
+  // At most photosPerReply, one of them installed when the colour has one: they sell the most (the owner, 2026-12-07).
+  const angles = candidates.filter((card) => card.kind === "PHOTO");
+  const installed = candidates.filter((card) => card.kind === "INSTALLED");
+  const max = ACTION_LIMITS.photosPerReply;
+  const takeInstalled = Math.min(installed.length, Math.max(installed.length ? 1 : 0, max - angles.length));
+  const takeAngles = Math.min(angles.length, max - takeInstalled);
+  const cards = [...angles.slice(0, takeAngles), ...installed.slice(0, takeInstalled)];
+  const head = variant ? colourTitle(variant) : oneLine(product.name);
+  const first = ![...sent].some((key) => key.startsWith(`${product.id}|${head} — `));
+  return { type: "photos", productId: product.id, colour: head, first, more: candidates.length - cards.length, cards };
+}
+
+/**
+ * What the code says around one colour's photos, in the shop's words (the
+ * owner, 2026-12-07): before them, before the installed ones, and after them,
+ * whether they like it and, when some are left, whether to send the rest.
+ */
+export function photoWords(plan: Extract<ActionPlan, { type: "photos" }>, french: boolean): { intro: string; installed: string | null; question: string } {
+  const name = plan.colour;
+  const hasInstalled = plan.cards.some((card) => card.kind === "INSTALLED");
+  const hasAngles = plan.cards.some((card) => card.kind !== "INSTALLED");
+  if (french) {
+    return {
+      intro: !hasAngles ? `Voici le ${name} posé chez nos clients 👇` : plan.first ? `Voici le ${name} de près, sous plusieurs angles 👇` : `Voici d'autres photos du ${name} 👇`,
+      installed: hasInstalled && hasAngles ? "Et voici comment il rend posé chez un client 👇" : null,
+      question: plan.more > 0 ? `Le ${name} vous plaît ? J'ai d'autres photos, je vous les envoie ?` : `Le ${name} vous plaît ?`,
+    };
+  }
+  return {
+    intro: !hasAngles ? `هاو ${name} مركّب عند الزبائن 👇` : plan.first ? `هاو ${name} من قريب، هكا يبان من كل زاوية 👇` : `هادو صور أخرى تاع ${name} 👇`,
+    installed: hasInstalled && hasAngles ? "وهكا يبان مركّب عند واحد من الزبائن 👇" : null,
+    question: plan.more > 0 ? `عجبك ${name}؟ عندي صور أخرى تاعو، نبعثهملك؟` : `عجبك ${name}؟`,
+  };
+}
+
 // ─── The plan ───────────────────────────────────────────────────────────────
 
 interface Action {
@@ -302,12 +434,17 @@ function asAction(value: unknown): Action | null {
  *   code in any spelling, or its exact name, among that product's colours.
  *   An empty list means all its colours. One card per colour with a picture:
  *   title "<code> <name>", subtitle the product's name. At most coloursMax.
+ *   The old list_colours is the same (2026-12-07: the pictures go without
+ *   being offered first).
+ * - send_photos: the same lookup, then one colour's photos the conversation
+ *   has not sent (photoPlan), at most photosPerReply; only the first of a reply.
  * - compare: the same lookup for each product; one card per product with a
  *   picture: title its name, subtitle its price and highlights (" · ", cut
  *   to 80). Kept only with at least compareMin products, at most compareMax;
  *   only the first compare of a reply.
  * - At most imagesPerReply cards in all: the later ones are dropped.
- * - Duplicates (in an action or already in an earlier one) are removed.
+ * - Duplicates (in an action, already in an earlier one, or already sent in
+ *   the conversation, `sent`) are removed.
  *
  * Everything dropped is listed with a reason. Never throws on junk.
  */
@@ -315,7 +452,9 @@ export function planActions(
   raw: unknown,
   products: ActionProduct[],
   /** The products this conversation is about: a name several products share is one of these. */
-  preferred: string[] = []
+  preferred: string[] = [],
+  /** What the conversation already sent (sentPictureKeys). */
+  sent: Set<string> = new Set()
 ): { plans: ActionPlan[]; dropped: DroppedAction[] } {
   const plans: ActionPlan[] = [];
   const dropped: DroppedAction[] = [];
@@ -332,6 +471,7 @@ export function planActions(
   const sentColours = new Set<string>();
   let images = 0;
   let compares = 0;
+  let photoPlans = 0;
 
   /** The cards that still fit under the reply's image limit; the rest is dropped. */
   const fit = (cards: ActionCard[], what: string): ActionCard[] => {
@@ -349,11 +489,41 @@ export function planActions(
       continue;
     }
 
-    // Words, not pictures: colourReply writes them.
-    if (action.type === "list_colours") continue;
+    if (action.type === "send_photos") {
+      if (photoPlans >= 1) {
+        dropped.push({ reason: "extra_photos", detail: detail(action.product) });
+        continue;
+      }
+      photoPlans += 1;
+      const colour = stringList(action.colours)[0];
+      const found = findProduct(catalog, action.product, preferred);
+      if ("reason" in found && !found.candidates) {
+        dropped.push({ reason: found.reason, detail: detail(action.product) });
+        continue;
+      }
+      const product = "item" in found ? found.item : mostPictured(found.candidates ?? [], colour === undefined ? [] : [colour], preferred);
+      const variant = colour === undefined || !oneLine(colour) ? null : findVariant(product, colour);
+      if (variant && "reason" in variant) {
+        dropped.push({ reason: variant.reason, detail: `${detail(product.name)}: ${detail(colour)}` });
+        continue;
+      }
+      const plan = photoPlan(product, variant ? variant.item : null, sent);
+      if ("reason" in plan) {
+        dropped.push({ reason: plan.reason, detail: detail(product.name) });
+        continue;
+      }
+      const room = fit(plan.cards, detail(product.name));
+      plan.more += plan.cards.length - room.length;
+      plan.cards = room;
+      if (plan.cards.length) {
+        images += plan.cards.length;
+        plans.push(plan);
+      }
+      continue;
+    }
 
-    if (action.type === "send_colours") {
-      const asked = stringList(action.colours);
+    if (action.type === "send_colours" || action.type === "list_colours") {
+      const asked = action.type === "list_colours" ? [] : stringList(action.colours);
       const found = findProduct(catalog, action.product, preferred);
       if ("reason" in found && !found.candidates) {
         dropped.push({ reason: found.reason, detail: detail(action.product) });
@@ -379,6 +549,7 @@ export function planActions(
         const label = `${detail(product.name)}: ${detail(variant.code)}`;
         const imagePath = imageOf(variant.imagePath);
         if (sentColours.has(key)) dropped.push({ reason: "duplicate", detail: label });
+        else if (wasSent(sent, product.id, colourTitle(variant))) dropped.push({ reason: "already_sent", detail: label });
         else if (!imagePath) dropped.push({ reason: "no_image", detail: label });
         else {
           sentColours.add(key);
@@ -553,10 +724,10 @@ export function speaksOfColours(reply: string, actions: unknown): boolean {
  * owner, 2026-12-03): never a count or a few names without the rest.
  *
  * - Says pictures are here while none goes out: replyWithoutPictures.
- * - list_colours (they asked which colours): every colour with its code and
- *   name, then «نبعثلك التصاور؟» when one has a picture, else which one.
  * - send_colours: the pictures go out (planActions); the colours asked that
  *   have none are written by code and name. None went out: all in writing.
+ * - send_photos: the code introduces the photos and asks after them
+ *   (photoWords). Asked for more when every photo went out: it says so.
  * - Counts colours with nothing asked: the list of the product this
  *   conversation is about.
  *
@@ -571,6 +742,7 @@ export function colourReply(
     preferred = [],
     french,
     canSend,
+    sent = new Set(),
   }: {
     actions: unknown;
     products: ActionProduct[];
@@ -578,44 +750,51 @@ export function colourReply(
     preferred?: string[];
     french: boolean;
     canSend: boolean;
+    /** What the conversation already sent (sentPictureKeys). */
+    sent?: Set<string>;
   }
 ): string {
   const asked = stringList(actions).map(asAction).filter((action): action is Action => action !== null);
-  const lists = asked.some((action) => action.type === "list_colours");
-  if (!lists && plans.length === 0 && promisesPictures(reply, asked.length > 0)) return replyWithoutPictures(reply, { actions, products, preferred, french });
-  const pictured = plans.some((plan) => plan.type === "colours");
+  const say = (ar: string, fr: string) => (french ? fr : ar);
   const catalog = indexCatalog(products);
+  const productOf = (action: Action, colours: unknown[]) => {
+    const found = findProduct(catalog, action.product, preferred);
+    return "item" in found ? found.item : found.candidates ? mostPictured(found.candidates, colours, preferred) : null;
+  };
+
+  // More photos of a colour whose every photo went out: said so, not a person called (the owner, 2026-12-07).
+  const photos = asked.find((action) => action.type === "send_photos");
+  if (photos && canSend && !plans.some((plan) => plan.type === "photos")) {
+    const colour = stringList(photos.colours)[0];
+    const product = productOf(photos, colour === undefined ? [] : [colour]);
+    const variant = product && oneLine(colour) ? findVariant(product, colour) : null;
+    const plan = product && !(variant && "reason" in variant) ? photoPlan(product, variant && "item" in variant ? variant.item : null, sent) : null;
+    if (product && plan && "reason" in plan && plan.reason === "all_sent") {
+      const name = variant && "item" in variant ? colourTitle(variant.item) : oneLine(product.name);
+      const kept = withoutPresenting(dropColourQuestion(reply));
+      return [kept, say(`هادو كامل الصور اللي عندي تاع ${name}. عجبك؟`, `Ce sont toutes les photos que j'ai du ${name}. Il vous plaît ?`)].filter(Boolean).join("\n");
+    }
+  }
+  if (plans.length === 0 && promisesPictures(reply, asked.length > 0)) return replyWithoutPictures(reply, { actions, products, preferred, french });
+  const pictured = plans.some((plan) => plan.type === "colours" || plan.type === "photos");
   const targets = asked.flatMap((action) => {
     if (action.type !== "list_colours" && action.type !== "send_colours") return [];
-    const found = findProduct(catalog, action.product, preferred);
-    const colours = stringList(action.colours);
-    const product = "item" in found ? found.item : found.candidates ? mostPictured(found.candidates, colours, preferred) : null;
-    return product ? [{ type: action.type, product, colours }] : [];
+    const colours = action.type === "list_colours" ? [] : stringList(action.colours);
+    const product = productOf(action, colours);
+    return product ? [{ product, colours, asked: true }] : [];
   });
   const about = products.find((product) => product.id === preferred[0]);
-  if (targets.length === 0 && about && COUNTS_COLOURS.test(reply)) targets.push({ type: "list_colours", product: about, colours: [] });
+  if (targets.length === 0 && about && COUNTS_COLOURS.test(reply)) targets.push({ product: about, colours: [], asked: false });
 
-  const say = (ar: string, fr: string) => (french ? fr : ar);
   const lines: string[] = [];
   let asks = false;
   const written: Variant[] = [];
   const done = new Set<string>();
-  for (const { type, product, colours } of targets) {
+  for (const { product, colours, asked: showing } of targets) {
     const all = variantsOf(product);
-    if (all.length === 0 || done.has(`${type}\u0000${product.id}`)) continue;
-    done.add(`${type}\u0000${product.id}`);
+    if (all.length === 0 || done.has(product.id)) continue;
+    done.add(product.id);
     const name = oneLine(product.name);
-    if (type === "list_colours") {
-      const offer = canSend && all.some((variant) => imageOf(variant.imagePath));
-      lines.push(
-        say(`الألوان تاع ${name}: ${colourList(all, false)}.`, `Les couleurs de ${name} : ${colourList(all, true)}.`) +
-          " " +
-          (offer ? say("نبعثلك التصاور؟", "Je vous envoie les photos ?") : say("واش من لون يعجبك؟", "Laquelle vous plaît ?"))
-      );
-      asks = true;
-      written.push(...all);
-      continue;
-    }
     const wanted = colours.length
       ? colours.flatMap((colour) => {
           const found = findVariant(product, colour);
@@ -627,8 +806,11 @@ export function colourReply(
       if (without.length) lines.push(say(`هادو ما عندهمش صورة: ${colourList(without, false)}.`, `Sans photo : ${colourList(without, true)}.`));
       continue;
     }
+    // Every picture asked already went out in this conversation: nothing to write again.
+    if (canSend && wanted.length && wanted.every((variant) => imageOf(variant.imagePath) && wasSent(sent, product.id, colourTitle(variant)))) continue;
     if (wanted.length === 0) continue;
-    const none = without.length === wanted.length ? say("ما عنديش تصاور الألوان درك. ", "Je n'ai pas encore les photos des couleurs. ") : "";
+    // Pictures were meant to go out: it says none can. Only counted colours: the list alone.
+    const none = showing && without.length === wanted.length ? say("ما عنديش تصاور الألوان درك. ", "Je n'ai pas encore les photos des couleurs. ") : "";
     lines.push(
       none +
         say(`الألوان تاع ${name}: ${colourList(wanted, false)}. واش من لون يعجبك؟`, `Les couleurs de ${name} : ${colourList(wanted, true)}. Laquelle vous plaît ?`)
@@ -636,21 +818,25 @@ export function colourReply(
     asks = true;
     written.push(...wanted);
   }
-  // The code offers the pictures and asks which colour: not the model too.
-  const base = asks ? dropColourQuestion(withoutColourNames(lists ? withoutOffer(reply) : reply, written)) : pictured ? withoutColourQuestion(reply) : reply;
+  // The code asks which colour, or whether they like it: not the model too, and it never offers pictures first.
+  const base = asks ? dropColourQuestion(withoutColourNames(withoutOffer(reply), written)) : pictured ? withoutColourQuestion(withoutOffer(reply)) : reply;
   return [base, ...lines].filter(Boolean).join("\n");
+}
+
+/** The text without its sentences that show pictures or say they are sent («ها هي…»). */
+function withoutPresenting(text: string): string {
+  return (text.match(/[^.!?؟\n]+[.!?؟]*\s*/g) ?? []).filter((sentence) => !PRESENTS.test(sentence)).join("").trim();
 }
 
 // ─── The prompt ─────────────────────────────────────────────────────────────
 
 const ACTIONS_GUIDE = [
-  "Next to your reply you may ask the system to send pictures, in the actions list. Leave it empty when no picture is needed, and always when handoff is true.",
-  '- list_colours: when the customer asks which colours a product has, without asking to see them. Put its name or code in "product". The system writes every colour with its code and name after your reply, then offers the pictures: do not list or count the colours yourself, and do not ask which one they like.',
-  '- send_colours: when the customer asks to see the colours, one colour or the pictures («ابعثلي نشوف», «وريني», «je peux voir ?»), or says yes to the offer of the pictures. Put the product\'s name or code in "product", and the colour codes in "colours", or leave "colours" empty to send all its colours. The system writes the colours that have no picture.',
-  "When you send colours, name them in a few words and do not ask which one the customer wants to see or likes: the system sends each colour's picture with its code and name, then asks which one they like.",
-  '- compare: when the customer hesitates between a few products. Put their names or codes in "products": at least two, at most ten.',
+  "Next to your reply you may ask the system to send pictures, in the actions list. Leave it empty when no picture is needed, and always when handoff is true. Sell with the pictures like a shop assistant does: show without being asked, a few at a time.",
+  '- send_colours: when the customer asks about a product (what it is, its price, its colours) or shows interest in it, and the conversation has not sent its colours yet ([sent pictures: …]), send them at once, without asking first whether they want to see them: put its name or code in "product" and leave "colours" empty. The system sends one picture per colour with its code and name, then asks which one they like. In your reply suggest one colour of that product in a few words, with a reason from its card if any («نقترحلك …»), and do not list or count the colours, do not offer the pictures and do not ask which one they like.',
+  '- send_photos: when the customer chooses a colour (names it, gives its code, or taps «نحب هذا»: a line starting with 👍), or asks for more pictures of a colour or of the product («حاب نشوف صور أخرى», «ابعثلي صور كثر», «d\'autres photos»). Put the product\'s name or code in "product" and that one colour\'s code in "colours", or leave "colours" empty for the product as a whole. The system sends the photos of that colour the conversation has not sent yet, a few at a time, from every angle and installed at customers\' homes, introduces them, then asks whether they like it and offers the rest. In your reply write one short sentence only (confirm the colour, «مليح، اختيار مليح»), with no question. More pictures are never a reason to hand off.',
+  '- compare: when the customer hesitates between products, or when you are not sure which of two or more similar products of the catalog they mean. Put their names or codes in "products": at least two, at most ten. Ask «هذا ولا هذا؟» in a few words, with what tells them apart on their cards: the customer chooses with their eyes.',
   "Use only products and colour codes written in the PRODUCT CATALOG, copied as they are written there. Anything else is not sent.",
-  "At most one compare per answer, and at most twenty pictures in all. Do not send again pictures the conversation already sent, unless the customer asks.",
+  "At most one compare and one send_photos per answer. Pictures the conversation already sent are never sent again: the system leaves them out.",
   "Your reply must still answer on its own, as if no picture were sent: the pictures may fail to send. Do not write that they are on their way or here («ها هي», «هادو هما», «voici»).",
 ].join("\n");
 

@@ -31,7 +31,7 @@ export function correctedOutput(data: unknown, input: Pick<PromptInput, "voice">
 export function withPictureWord(data: unknown, french: boolean): unknown {
   if (!data || typeof data !== "object" || Array.isArray(data)) return data;
   const output = data as Record<string, unknown>;
-  const pictures = Array.isArray(output.actions) && output.actions.some((action) => ["list_colours", "send_colours", "compare"].includes((action as { type?: unknown } | null)?.type as string));
+  const pictures = Array.isArray(output.actions) && output.actions.some((action) => ["list_colours", "send_colours", "send_photos", "compare"].includes((action as { type?: unknown } | null)?.type as string));
   if (output.handoff === true || !pictures || (typeof output.reply === "string" && output.reply.trim())) return data;
   return { ...output, reply: french ? "Voilà." : "تفضل." };
 }

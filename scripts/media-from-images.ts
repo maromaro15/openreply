@@ -7,7 +7,9 @@
  * 2. Every other picture of a product that is not a draft becomes a file of
  *    its media section, in its colour, the main ones first (01). The picture
  *    stays the bot's copy: nothing is copied in the database.
- * 3. A photo put in the media section before this change gets its bot copy.
+ * 3. A photo put in the media section before this change gets its bot copy,
+ *    and so does every installed photo (2026-12-07): the bot sends them too,
+ *    and the copy has no EXIF, so no GPS of the customer's home.
  *
  *   npx tsx scripts/media-from-images.ts           dry run: the counts, nothing written
  *   npx tsx scripts/media-from-images.ts --write   marks the swatches and writes the files
@@ -47,6 +49,8 @@ async function main() {
     where: { productId: { in: products.map((product) => product.id) }, isSwatch: false, media: { is: null } },
   });
   console.log(`products: ${products.length}, pictures without a media file: ${waiting}${write ? "" : " (the squares above among them)"}`);
+  const uncopied = await prisma.productMedia.count({ where: { kind: { in: ["PHOTO", "INSTALLED"] }, imageId: null, path: { not: null } } });
+  console.log(`media photos (angles and installed) without a bot copy: ${uncopied}`);
   if (!write) return;
   let added = 0;
   for (const product of products) added += await adoptImages(product.workspaceId, product.id);
@@ -55,12 +59,13 @@ async function main() {
   });
   console.log(`files written: ${added}, pictures still without a file: ${left}`);
 
-  const bare = await prisma.productMedia.findMany({ where: { kind: "PHOTO", imageId: null, path: { not: null } } });
+  const kinds = { in: ["PHOTO", "INSTALLED"] };
+  const bare = await prisma.productMedia.findMany({ where: { kind: kinds, imageId: null, path: { not: null } } });
   for (const row of bare) await makeBotCopy(row.workspaceId, row).catch((error) => console.warn(`no copy for one photo: ${(error as Error).message.slice(0, 80)}`));
   for (const productId of new Set(bare.map((row) => row.productId))) {
     await syncBotImages(bare.find((row) => row.productId === productId)!.workspaceId, productId);
   }
-  const still = await prisma.productMedia.count({ where: { kind: "PHOTO", imageId: null, path: { not: null } } });
+  const still = await prisma.productMedia.count({ where: { kind: kinds, imageId: null, path: { not: null } } });
   console.log(`media photos given a bot copy: ${bare.length - still} of ${bare.length} (none for a HEIC)`);
 }
 

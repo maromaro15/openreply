@@ -89,7 +89,7 @@ describe("the system instruction", () => {
     const system = buildSystemInstruction({ ...input, knowledge: huge });
     expect(system).toContain("The rest of the knowledge base was cut");
     // The fixed rules, persona and handoff sections stay small next to the knowledge base.
-    expect(system.length).toBeLessThan(KNOWLEDGE_MAX_CHARS + 13_000);
+    expect(system.length).toBeLessThan(KNOWLEDGE_MAX_CHARS + 14_000);
   });
 });
 

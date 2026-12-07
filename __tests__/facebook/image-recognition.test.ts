@@ -223,11 +223,11 @@ describe("photoQuestion", () => {
   it("asks for the code of the post between two close products, and when nothing was recognised", () => {
     expect(photoQuestion(close)).toEqual({
       ask: "code",
-      text: "ما قدرتش نفرّق بين «بديل الرخام PVC» و«بديل ورق الجدران» من الصورة. ابعثلي الكود المكتوب في المنشور.",
+      text: "ما قدرتش نفرّق بين «بديل الرخام PVC» و«بديل ورق الجدران» من الصورة: هذا ولا هذا؟ اضغط «نحب هذا» تحت الصورة تاعو، ولا ابعثلي الكود المكتوب في المنشور.",
     });
     expect(photoQuestion(none)).toEqual({ ask: "code", text: "ما عرفتش المنتوج من الصورة. ابعثلي الكود المكتوب في المنشور." });
     expect(photoQuestion(close, true)?.text).toBe(
-      "Je n'arrive pas à distinguer «بديل الرخام PVC» et «بديل ورق الجدران» sur la photo. Envoyez-moi le code écrit dans la publication."
+      "Je n'arrive pas à distinguer «بديل الرخام PVC» et «بديل ورق الجدران» sur la photo : c'est lequel ? Appuyez sur «نحب هذا» sous sa photo, ou envoyez-moi le code écrit dans la publication."
     );
     expect(photoQuestion(none, true)?.text).toBe("Je n'ai pas reconnu le produit sur la photo. Envoyez-moi le code écrit dans la publication.");
   });
@@ -328,7 +328,7 @@ describe("recognitionPromptLine", () => {
         codes: [],
       })
     ).toBe(
-      "The customer's photo could be «A» or «B» and the pictures cannot tell which: the customer is asked for the code written in the post. Without a code, hand off."
+      "The customer's photo could be «A» or «B» and the pictures cannot tell which: the customer was shown both and asked which one, or the code written in the post. Without an answer, hand off."
     );
     expect(recognitionPromptLine({ kind: "none", codes: ["99"], description: "red 3 seat sofa" })).toBe(
       "The product in the customer's photo was not recognised: the customer is asked for the code written in the post. Without a code or a product name, hand off."
