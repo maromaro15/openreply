@@ -15,6 +15,7 @@ import Link from "next/link";
 import { translateReason, type FbStaticKey } from "@/lib/facebook/i18n";
 import { useFbI18n } from "@/lib/facebook/i18n/client";
 import type { SuggestionCounts, SuggestionView } from "@/lib/knowledge/review";
+import { bidiSafe } from "@/lib/bidi";
 
 type Source = SuggestionView["source"];
 type Target = SuggestionView["target"];
@@ -345,7 +346,7 @@ function SuggestionCard({
             dir="auto"
             className="max-h-32 overflow-y-auto whitespace-pre-line break-words border-s-2 border-border ps-3 text-xs text-muted"
           >
-            {item.evidence}
+            {bidiSafe(item.evidence)}
           </blockquote>
         </figure>
       )}

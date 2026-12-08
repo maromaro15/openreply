@@ -49,7 +49,6 @@ import { colourReply, planActions, speaksOfColours } from "@/lib/bot/actions";
 import { asksLocation, branchesOf, locationAnswers, pictureActions, planLocation, withLocation } from "@/lib/bot/branches";
 import { sizeAndPrice } from "@/lib/bot/measure";
 import { postModels } from "@/lib/catalog/models";
-import { ltrCodes } from "@/lib/catalog/bidi";
 import { loadCatalogForBot, rememberFocus } from "@/lib/catalog/bot";
 import {
   buildCatalogSection,
@@ -281,15 +280,14 @@ function orderReadyHandoffOf(settings: BotSettingsView) {
 
 /**
  * Send one bot message, claimed on the trigger. Outcome of the send only.
- * `codes`: the catalog's codes, kept left to right in what leaves (lib/catalog/bidi.ts);
+ * Numbers and codes are kept left to right where it leaves (lib/facebook/graph.ts, lib/bidi.ts);
  * the stored row keeps the text as written.
  */
 async function sendClaimed(
   conversation: Conversation,
   /** null: a message the bot sends on its own, whose caller holds its own claim. */
   triggerMid: string | null,
-  text: string,
-  codes: string[] = []
+  text: string
 ): Promise<{ status: "sent" } | { status: "duplicate" } | { status: "error"; error: FacebookApiError; rowId: string }> {
   let row: FacebookMessage;
   try {
@@ -313,7 +311,7 @@ async function sendClaimed(
   try {
     const result = await sendMessage(conversation.page.pageId, pageToken(conversation.page), {
       psid: conversation.psid,
-      text: ltrCodes(text, codes),
+      text,
       metadata: messageMetadata(row.id),
     });
     const sentAt = new Date();
@@ -344,10 +342,9 @@ async function sendClaimed(
  */
 export async function sendBotNotice(
   conversation: Conversation,
-  text: string,
-  codes: string[] = []
+  text: string
 ): Promise<"sent" | "unconfirmed" | "retry" | "failed"> {
-  const sent = await sendClaimed(conversation, null, text, codes);
+  const sent = await sendClaimed(conversation, null, text);
   if (sent.status === "sent") return "sent";
   if (sent.status === "duplicate") return "failed";
   if (sent.error.kind === "unreachable" || sent.error.kind === "rate_limit") {
@@ -398,7 +395,7 @@ async function handOff(
   triggerMid: string,
   decision: Extract<BotDecision, { kind: "handoff" }>,
   settings: BotSettingsView,
-  { tellCustomer = true, codes = [] }: { tellCustomer?: boolean; codes?: string[] } = {}
+  { tellCustomer = true }: { tellCustomer?: boolean } = {}
 ): Promise<BotReplyOutcome> {
   const handoff = await handOffConversation(conversation.id, {
     category: decision.category,
@@ -423,7 +420,7 @@ async function handOff(
     ? (decision.partial?.trim() ?? "")
     : handoffText(decision.partial, settings.handoffMessage);
   if (!text) return "handed_off";
-  const sent = await sendClaimed(conversation, triggerMid, text, codes);
+  const sent = await sendClaimed(conversation, triggerMid, text);
   if (sent.status === "error") {
     // The conversation is with a person and they are alerted: no retry.
     await settle(sent.rowId, sent.error);
@@ -644,7 +641,6 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
     getBotMaxFullCards()
   );
 
-  const codes = catalog.products.flatMap((product) => [product.code ?? "", ...product.variants.map((variant) => variant.code)]);
   const orderReadyHandoff = orderReadyHandoffOf(settings);
 
   /**
@@ -652,7 +648,7 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
    * A send that did not go through ends as it must: tried again, or with a person.
    */
   const deliver = async (text: string, orderReady: boolean, afterSent: () => Promise<BotReplyOutcome>): Promise<BotReplyOutcome> => {
-    const sent = await sendClaimed(conversation, triggerMid, text, codes);
+    const sent = await sendClaimed(conversation, triggerMid, text);
     if (sent.status === "sent") return afterSent();
     if (sent.status === "duplicate") return "duplicate";
 
@@ -867,7 +863,7 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
       ? await askOwner({ setup: ask, conversation, triggerMid, output: answer.modelOutput, partial, buyerText: customerText.replace(/\n/g, " / "), open, products: catalog.products, note: deliveryPlan.note })
       : null;
     if (!asked || asked.kind === "unreachable") {
-      return handOff(conversation, triggerMid, { kind: "handoff", category: "OTHER", reason: deliveryPlan.note, source: "system", partial }, settings, { codes });
+      return handOff(conversation, triggerMid, { kind: "handoff", category: "OTHER", reason: deliveryPlan.note, source: "system", partial }, settings);
     }
     if (asked.text === null) return "waiting_owner";
     reply = asked.text;
@@ -895,7 +891,7 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
       // A complete order outranks a refused reply or a failure: a person
       // confirms it. The model's own reasons (a complaint, wholesale...) stay.
       const decision = orderReady && answer.decision.source !== "model" ? orderReadyHandoff : answer.decision;
-      return handOff(conversation, triggerMid, decision, settings, { codes });
+      return handOff(conversation, triggerMid, decision, settings);
     }
     if (asked.text === null) return "waiting_owner";
     reply = asked.text;
@@ -929,7 +925,7 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
 
   return deliver(reply, orderReady, async () => {
     // The rest of the address, in order; one that does not go through stops the others.
-    for (const line of more) if ((await sendBotNotice(conversation, line, codes)) !== "sent") break;
+    for (const line of more) if ((await sendBotNotice(conversation, line)) !== "sent") break;
     // The pictures or the comparison it asked for, after its words.
     if (actions.length && !askedOwner) await sendBotActions(conversation, actions, cardIds, writesFrench(history), already);
     // Several models fit: their pictures, each with its size and price, to choose from.

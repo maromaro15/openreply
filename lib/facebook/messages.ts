@@ -41,6 +41,7 @@ import {
   getFacebookQueue,
   type FacebookMessageJob,
 } from "./queue";
+import { withoutBidiMarks } from "@/lib/bidi";
 
 /**
  * Voice notes and photos a conversation may have read per hour. Each one
@@ -301,7 +302,8 @@ async function reconcile(
       commenterName: log.commenterName,
       campaignId: campaign?.id ?? null,
       commentId: log.commentId,
-      text: campaign ? privateReplyTranscript(campaign, log.commenterName) : (data.text ?? ""),
+      // The echo carries the marks lib/bidi.ts added at sending: stored without them.
+      text: campaign ? privateReplyTranscript(campaign, log.commenterName) : withoutBidiMarks(data.text ?? ""),
       messageId: data.mid,
       sentAt,
     });

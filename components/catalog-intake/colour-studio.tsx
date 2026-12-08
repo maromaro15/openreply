@@ -1,6 +1,6 @@
 "use client";
 
-import { ltr } from "@/lib/catalog/bidi";
+import { ltr } from "@/lib/bidi";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { suggestCode } from "@/lib/catalog/intake/client/codes";
 import { analyse, nearestNames, safeHex, samplePatch, suggestName, swatchCrop, tapToUV, type NameLang } from "@/lib/catalog/intake/client/colour";

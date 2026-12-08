@@ -9,6 +9,7 @@
  * end up in logs. Error messages carry the request path without its query.
  */
 import { getFacebookAppId, getFacebookAppSecret, getFacebookGraphBase } from "./env";
+import { bidiSafe } from "@/lib/bidi";
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 
@@ -422,7 +423,7 @@ function messageBody(
             type: "template",
             payload: {
               template_type: "button",
-              text: clip(text, BUTTON_TEMPLATE_TEXT_LIMIT),
+              text: clip(bidiSafe(text), BUTTON_TEMPLATE_TEXT_LIMIT),
               buttons: buttons.slice(0, 3).map((button) => ({
                 type: "web_url",
                 url: button.url,
@@ -431,7 +432,7 @@ function messageBody(
             },
           },
         }
-      : { text: clip(text, MESSENGER_TEXT_LIMIT) };
+      : { text: clip(bidiSafe(text), MESSENGER_TEXT_LIMIT) };
   if (metadata) message.metadata = clip(metadata, METADATA_LIMIT);
   return message;
 }
@@ -510,7 +511,7 @@ export async function replyToComment(
     method: "POST",
     path: `${encodeURIComponent(commentId)}/comments`,
     token,
-    body: { message },
+    body: { message: bidiSafe(message) },
   });
 }
 

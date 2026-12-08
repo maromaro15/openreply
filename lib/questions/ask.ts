@@ -16,7 +16,7 @@ import type { OwnerQuestion } from "@/app/generated/prisma/client";
 import { telegramBotToken } from "@/lib/alerts/settings";
 import { escapeTelegramHtml, telegramSendMessage } from "@/lib/alerts/telegram";
 import { handoffText } from "@/lib/bot/classify";
-import { ltr } from "@/lib/catalog/bidi";
+import { ltr } from "@/lib/bidi";
 import { normalizeCode } from "@/lib/catalog/codes";
 import type { CatalogProduct } from "@/lib/catalog/prompt";
 import { prisma } from "@/lib/db/client";
@@ -147,7 +147,7 @@ export function questionHtml(
   return [
     "❓ <b>سؤال من زبون</b>",
     line("المنتوج", question.productName),
-    // A code with a dash stays whole after Arabic letters (lib/catalog/bidi.ts).
+    // A code with a dash stays whole after Arabic letters (lib/bidi.ts).
     line("اللون", question.colour ? ltr(question.colour) : null),
     line("الفئة", question.category),
     "",

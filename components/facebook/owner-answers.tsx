@@ -7,7 +7,7 @@
  */
 import { canEditShop } from "@/lib/agency/client-paths";
 import { useEffect, useState } from "react";
-import { ltr } from "@/lib/catalog/bidi";
+import { bidiSafe, ltr } from "@/lib/bidi";
 import type { FbI18n } from "@/lib/facebook/i18n";
 
 type OpenQuestion = {
@@ -184,7 +184,7 @@ export default function OwnerAnswers({ t }: { t: FbI18n["t"] }) {
                       {question.question}
                     </p>
                     <p dir="auto" className="text-xs text-muted">
-                      {/* A dashed colour code keeps its order next to Arabic (lib/catalog/bidi.ts). */}
+                      {/* A dashed colour code keeps its order next to Arabic (lib/bidi.ts). */}
                       {[question.productName, question.colour ? ltr(question.colour) : null, question.category].filter(Boolean).join(" · ")}
                     </p>
                     <p className="text-xs text-muted">
@@ -224,7 +224,7 @@ export default function OwnerAnswers({ t }: { t: FbI18n["t"] }) {
                             {answer.question}
                           </p>
                           <p dir="auto" className="whitespace-pre-wrap text-sm text-muted">
-                            {answer.answer}
+                            {bidiSafe(answer.answer)}
                           </p>
                           {!answer.isActive && <p className="text-xs text-warning">{t("Not used by the bot")}</p>}
                         </div>

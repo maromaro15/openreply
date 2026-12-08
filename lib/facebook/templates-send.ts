@@ -10,6 +10,7 @@
  */
 import { getFacebookGraphBase } from "./env";
 import { FacebookApiError, METADATA_LIMIT, classifyGraphError, classifyNetworkError } from "./graph";
+import { bidiSafe } from "@/lib/bidi";
 
 export type TemplateButton =
   | { type: "postback"; title: string; payload: string }
@@ -142,7 +143,8 @@ function buildButton(button: TemplateButton | null | undefined): Record<string, 
 
 function buildElement(card: TemplateCard | null | undefined): Record<string, unknown> | null {
   if (!card || typeof card !== "object") return null;
-  const title = cut(oneLine(card.title), TEMPLATE_LIMITS.title);
+  // Numbers and codes left to right in an Arabic name or price (lib/bidi.ts).
+  const title = cut(bidiSafe(oneLine(card.title)), TEMPLATE_LIMITS.title);
   if (!title) return null;
   const imageUrl = safeImageUrl(card.imageUrl);
   if (!imageUrl) return null;
@@ -151,7 +153,7 @@ function buildElement(card: TemplateCard | null | undefined): Record<string, unk
     .map(buildButton)
     .filter((button): button is Record<string, string> => button !== null)
     .slice(0, TEMPLATE_LIMITS.buttons);
-  const subtitle = cut(oneLine(card.subtitle), TEMPLATE_LIMITS.subtitle);
+  const subtitle = cut(bidiSafe(oneLine(card.subtitle)), TEMPLATE_LIMITS.subtitle);
 
   return {
     title,

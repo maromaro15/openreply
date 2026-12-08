@@ -27,20 +27,10 @@ export function answerText(buyerText: string, answer: string): string {
   return `على سؤالك: "${asked.length > 300 ? `${asked.slice(0, 299)}…` : asked}" ← ${answer.trim()}`;
 }
 
-/** The colour codes of the question's product, kept left to right in what is sent (lib/catalog/bidi.ts). */
-async function codesOf(question: Pick<OwnerQuestion, "workspaceId" | "productId">): Promise<string[]> {
-  if (!question.productId) return [];
-  const variants = await prisma.productVariant.findMany({
-    where: { workspaceId: question.workspaceId, productId: question.productId },
-    select: { code: true },
-  });
-  return variants.map((variant) => variant.code);
-}
-
 type Delivery = "sent" | "skipped" | "unconfirmed" | "failed" | "retry";
 
 /** The answer to one waiting buyer, when the conversation is still the bot's and the Page may write to them. */
-async function deliver(question: OwnerQuestion, waiter: OwnerQuestionWaiter, codes: string[]): Promise<Delivery> {
+async function deliver(question: OwnerQuestion, waiter: OwnerQuestionWaiter): Promise<Delivery> {
   const settle = (delivery: string, from = waiter.delivery) =>
     prisma.ownerQuestionWaiter.updateMany({ where: { id: waiter.id, delivery: from }, data: { delivery } });
   // A recipient sent the question back after the team's message did not answer it: they asked for this send.
@@ -63,7 +53,7 @@ async function deliver(question: OwnerQuestion, waiter: OwnerQuestionWaiter, cod
     return "skipped";
   }
   if ((await settle("SENDING")).count !== 1) return "skipped";
-  const result = await sendBotNotice(conversation, answerText(waiter.buyerText, question.answer ?? ""), codes);
+  const result = await sendBotNotice(conversation, answerText(waiter.buyerText, question.answer ?? ""));
   if (result === "retry") {
     await settle(waiter.delivery, "SENDING");
     return "retry";
@@ -79,9 +69,8 @@ export async function processOwnerAnswerJob(job: Job<OwnerQuestionJob>): Promise
   });
   // Answered after it was handed off: kept for the next buyer, sent to nobody.
   if (!question?.answer || question.status !== "ANSWERED") return "skipped";
-  const codes = await codesOf(question);
   const outcomes: Delivery[] = [];
-  for (const waiter of question.waiters) outcomes.push(await deliver(question, waiter, codes));
+  for (const waiter of question.waiters) outcomes.push(await deliver(question, waiter));
   if (outcomes.includes("retry")) {
     // Facebook could not be reached: BullMQ tries again; after the last try the buyer is left without it.
     if (job.attemptsMade + 1 < (job.opts.attempts ?? 1)) throw new Error("Facebook could not be reached for an owner's answer.");

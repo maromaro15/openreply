@@ -28,6 +28,7 @@ import { CUSTOMER_STATE_BADGE, CUSTOMER_STATE_LABELS, LIKE_BUTTON, ORDER_LINE_LA
 import type { CustomerStateValue } from "@/lib/bot/persona";
 import { useI18n } from "@/lib/i18n/provider";
 import { notifyUnreadChanged } from "@/lib/facebook/unread";
+import { bidiSafe } from "@/lib/bidi";
 
 const POLL_MS = 10_000;
 const PAGE_SIZE = 30;
@@ -214,7 +215,7 @@ function MessageBubble({ message, fb, locale, now }: { message: ThreadMessage; f
         )}
         {message.attachmentType === "audio" && (
           <p className={`mt-1 whitespace-pre-wrap break-words ${message.transcript ? "" : "text-xs opacity-80"}`}>
-            {message.transcript ??
+            {(message.transcript && bidiSafe(message.transcript)) ??
               (message.transcriptStatus === "PENDING"
                 ? t("Transcribing…")
                 : message.transcriptStatus === "FAILED"
@@ -249,7 +250,7 @@ function MessageBubble({ message, fb, locale, now }: { message: ThreadMessage; f
         {message.photo?.status === "FAILED" && message.photo.error && (
           <p className="mt-0.5 break-words text-[10px] opacity-70">{translateReason(t, message.photo.error)}</p>
         )}
-        {message.text && !cards && <p className="whitespace-pre-wrap break-words">{message.text}</p>}
+        {message.text && !cards && <p className="whitespace-pre-wrap break-words">{bidiSafe(message.text)}</p>}
         <p className={`mt-1 flex flex-wrap gap-x-2 text-[10px] ${light ? "text-zinc-500" : "text-white/75"}`}>
           {author && <span>{author}</span>}
           <span>{formatTime(message.sentAt, locale, now)}</span>

@@ -11,6 +11,7 @@ import ProductSelect from "@/components/facebook/product-select";
 import { useFbI18n } from "@/lib/facebook/i18n/client";
 import { translateReason, type FbStaticKey } from "@/lib/facebook/i18n";
 import { useI18n } from "@/lib/i18n/provider";
+import { bidiSafe } from "@/lib/bidi";
 
 type PageOption = { id: string; name: string; status: string };
 type Post = { id: string; message: string; createdTime: string | null; permalink: string | null; picture: string | null };
@@ -429,7 +430,7 @@ export default function CampaignForm({
           <p className="label-caps text-muted">{t("Preview")}</p>
           <div className="space-y-2 rounded-lg border border-border bg-background p-3">
             <p className="whitespace-pre-wrap break-words text-sm text-foreground" dir="auto">
-              {previewText}
+              {bidiSafe(previewText)}
             </p>
             <div className="rounded border border-border py-1.5 text-center text-sm font-medium text-foreground" dir="auto">
               {values.buttonLabel || "…"}

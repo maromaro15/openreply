@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 import type { FbI18n } from "@/lib/facebook/i18n";
 import { useFbI18n } from "@/lib/facebook/i18n/client";
 import { splitPhrases, VOICE_LIMITS, type VoiceSourceValue } from "@/lib/voice/format";
+import { bidiSafe } from "@/lib/bidi";
 
 type Example = { id: string; global: boolean; customer: string; reply: string; source: VoiceSourceValue; active: boolean };
 type Correction = { id: string; global: boolean; wrong: string; right: string[]; source: VoiceSourceValue; active: boolean };
@@ -73,7 +74,7 @@ function ExampleRow({ row, editable, onChange, t }: { row: Example; editable: bo
             <span className="font-medium text-foreground">{t("Customer")}:</span> {row.customer}
           </p>
           <p className="whitespace-pre-wrap text-foreground" dir="auto">
-            <span className="font-medium">{t("Reply")}:</span> {row.reply}
+            <span className="font-medium">{t("Reply")}:</span> {bidiSafe(row.reply)}
           </p>
         </>
       )}

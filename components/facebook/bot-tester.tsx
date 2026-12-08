@@ -14,6 +14,7 @@ import type { CustomerStateValue } from "@/lib/bot/persona";
 import { translateReason } from "@/lib/facebook/i18n";
 import { useFbI18n } from "@/lib/facebook/i18n/client";
 import { HANDOFF_CATEGORY_BADGE } from "@/lib/handoff/categories";
+import { bidiSafe } from "@/lib/bidi";
 
 type Decision =
   | { kind: "reply"; text: string }
@@ -82,7 +83,7 @@ function BotBubble({ text }: { text: string }) {
   const { t } = useFbI18n();
   return (
     <div className="max-w-full rounded-lg bg-foreground px-3 py-2 text-sm text-white">
-      <p dir="auto" className="whitespace-pre-wrap">{text}</p>
+      <p dir="auto" className="whitespace-pre-wrap">{bidiSafe(text)}</p>
       <p className="mt-1 text-[10px] text-white/75">{t("Bot")}</p>
     </div>
   );
@@ -257,13 +258,13 @@ export default function BotTester({ botEnabled, aiConfigured }: { botEnabled: bo
             turn.from === "customer" ? (
               <div key={turn.id} className="flex justify-start">
                 <p dir="auto" className="max-w-[80%] whitespace-pre-wrap rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground">
-                  {turn.text}
+                  {bidiSafe(turn.text)}
                 </p>
               </div>
             ) : turn.decision.kind === "reply" ? (
               <div key={turn.id} className="flex flex-col items-end gap-1">
                 <div className="max-w-[80%] rounded-lg bg-foreground px-3 py-2 text-sm text-white">
-                  <p dir="auto" className="whitespace-pre-wrap">{turn.decision.text}</p>
+                  <p dir="auto" className="whitespace-pre-wrap">{bidiSafe(turn.decision.text)}</p>
                   <p className="mt-1 text-[10px] text-white/75">{t("Bot")}</p>
                 </div>
                 {turn.more?.map((text, index) => <BotBubble key={index} text={text} />)}
@@ -288,7 +289,7 @@ export default function BotTester({ botEnabled, aiConfigured }: { botEnabled: bo
                 </p>
                 <p className="text-muted">{t("Reason: {reason}", { reason: translateReason(t, turn.decision.reason) })}</p>
                 <p dir="auto" className="whitespace-pre-wrap text-muted">
-                  {t("The customer would get: {message}", { message: turn.handoffMessage })}
+                  {t("The customer would get: {message}", { message: bidiSafe(turn.handoffMessage) })}
                 </p>
                 {turn.error && <p className="break-words text-[11px] text-zinc-500">{turn.error}</p>}
                 <CustomerNote turn={turn} />

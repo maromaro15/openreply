@@ -15,6 +15,7 @@ import PersonaForm from "@/components/facebook/persona-form";
 import SuggestionsBadge from "@/components/facebook/suggestions-badge";
 import type { FbI18n, FbStaticKey } from "@/lib/facebook/i18n";
 import { useFbI18n } from "@/lib/facebook/i18n/client";
+import { bidiSafe } from "@/lib/bidi";
 
 /** Products are cards of the catalog (/facebook/products): the knowledge base has no tab for them. */
 type Kind = "DELIVERY" | "FAQ" | "RULE" | "INFO" | "BRANCH";
@@ -691,7 +692,7 @@ export default function KnowledgePage() {
                           )}
                           {entry.content && (
                             <p dir="auto" className="whitespace-pre-wrap text-sm text-muted">
-                              {entry.content}
+                              {bidiSafe(entry.content)}
                             </p>
                           )}
                           {(entry.mapsUrl || entry.videoUrl) && (
