@@ -143,8 +143,9 @@ export async function POST(request: NextRequest) {
       : answer.decision;
   // "Where are you?": the shop's branch, as on Messenger (lib/bot/branches.ts).
   const wilayaHints = [typeof answer.order?.wilaya === "string" ? answer.order.wilaya : null, previousDraft?.values.WILAYA];
+  const branches = branchesOf(knowledge);
   const location = planLocation({
-    branches: branchesOf(knowledge),
+    branches,
     customerText: parsed.data.message,
     pageTexts,
     modelAsked: asksLocation(answer.actions),
@@ -167,6 +168,7 @@ export async function POST(request: NextRequest) {
         modelAsked: deliveryAsks(answer.actions),
         wilayaHints,
         phoneHint: order?.values.PHONE ?? null,
+        homeWilayas: branches.flatMap((branch) => (branch.wilaya ? [branch.wilaya] : [])),
         // The shop's own team, trying: their own parcels, bounded by the try's own limit.
         takePhoneSearch: async () => true,
       },

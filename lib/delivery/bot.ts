@@ -270,6 +270,8 @@ export interface DeliveryTurnInput {
   wilayaHints?: (string | null | undefined)[];
   /** The order draft's phone, tried before asking for a code. */
   phoneHint?: string | null;
+  /** The wilayas of the shop's branches: never told "it does not deliver there". */
+  homeWilayas?: number[];
   /** One more phone search for this conversation this hour, or false. */
   takePhoneSearch: () => Promise<boolean>;
 }
@@ -326,6 +328,14 @@ async function planRates(input: DeliveryTurnInput, company: BotDelivery, languag
   const answer = await company.rate(place.wilaya);
   if (!answer.ok) return down("rates", company.company, answer.why);
   const name = placeName(place, language);
+  // No price for the shop's own wilaya is the company's list missing it, not "no delivery": the owner answers.
+  if (!answer.value && input.homeWilayas?.includes(place.wilaya)) {
+    return {
+      kind: "owner",
+      topic: "rates",
+      note: `🚚 الزبون يسقسي على التوصيل لـ${placeName(place, "ar")}، ولاية المحل، و${company.company} ما عطاتش سعر ليها. جاوبو أنتوما الزبون.`,
+    };
+  }
   return { kind: "reply", topic: "rates", lines: [answer.value ? rateText(answer.value, name, language) : words.notServed(name)] };
 }
 

@@ -43,7 +43,7 @@ const RATES = {
       ],
     },
     { toTerritoryId: "t-16", toTerritoryCode: 16, toTerritoryLevel: "wilaya", deliveryPrices: [{ deliveryType: "Domicile", price: "500" }] },
-    // A commune line and a wilaya the list does not have yet: left out.
+    // A commune line ZR's territories do not place, and a wilaya the list does not have yet: left out.
     { toTerritoryId: "c-1", toTerritoryCode: 1901, toTerritoryLevel: "commune", deliveryPrices: [{ deliveryType: "home", price: 1 }] },
     { toTerritoryId: "t-62", toTerritoryCode: 62, toTerritoryLevel: "wilaya", deliveryPrices: [{ deliveryType: "home", price: 1 }] },
   ],
@@ -69,6 +69,59 @@ describe("ZR Express adapter", () => {
       { wilaya: 19, home: 700, office: 450 },
     ]);
     expect(calls[0].headers).toMatchObject({ "X-Tenant": KEYS.tenant, "X-Api-Key": KEYS.apiKey });
+  });
+
+  it("prices the wilaya the shop sends from by its communes, as ZR sends it", async () => {
+    // Recorded 2026-12-08: no wilaya line for Sétif, one line per commune, no code on them.
+    const commune = (id: string, home: number, office: number) => ({
+      toTerritoryId: id,
+      toTerritoryName: id,
+      toTerritoryLevel: "commune",
+      deliveryPrices: [
+        { deliveryType: "pickup-point", price: office },
+        { deliveryType: "home", price: home },
+        { deliveryType: "return", price: 200 },
+      ],
+    });
+    const calls = record({
+      "GET /delivery-pricing/rates": {
+        body: {
+          rates: [
+            { toTerritoryId: "t-16", toTerritoryCode: 16, toTerritoryLevel: "wilaya", deliveryPrices: [{ deliveryType: "home", price: 600 }, { deliveryType: "pickup-point", price: 450 }] },
+            commune("c-eulma", 500, 380),
+            commune("c-setif", 500, 380),
+            commune("c-ainarnat", 550, 380),
+            // A commune of a wilaya that has its own line: the wilaya line stays.
+            commune("c-baraki", 1, 1),
+            { toTerritoryId: "u-1", toTerritoryName: "Unknown", toTerritoryLevel: "Unknown", deliveryPrices: [{ deliveryType: "home", price: 0 }] },
+          ],
+        },
+      },
+      "POST /territories/search": [
+        {
+          body: {
+            items: [
+              { id: "t-16", code: 16, level: "wilaya", parentId: null },
+              { id: "t-19", code: 19, level: "wilaya", parentId: null },
+              { id: "c-baraki", code: 1601, level: "commune", parentId: "t-16" },
+              { id: "c-eulma", code: 706, level: "commune", parentId: "t-19" },
+            ],
+            hasNext: true,
+          },
+        },
+        { body: { items: [{ id: "c-setif", code: 700, level: "commune", parentId: "t-19" }, { id: "c-ainarnat", code: 701, level: "commune", parentId: "t-19" }], hasNext: false } },
+      ],
+    });
+    expect(await zrExpress.getRates(KEYS)).toEqual([
+      { wilaya: 16, home: 600, office: 450 },
+      // Communes that differ: the highest, never less than ZR will ask.
+      { wilaya: 19, home: 550, office: 380 },
+    ]);
+    expect(calls.filter((call) => call.path === "/territories/search")).toHaveLength(2);
+
+    // The territories cannot be read: the wilaya lines are still given.
+    record({ "GET /delivery-pricing/rates": { body: { rates: [commune("c-eulma", 500, 380), RATES.rates[1]] } }, "POST /territories/search": { status: 503 } });
+    expect(await zrExpress.getRates(KEYS)).toEqual([{ wilaya: 16, home: 500, office: null }]);
   });
 
   it("maps a parcel's state, and an office only for a parcel to collect there", async () => {
@@ -115,7 +168,7 @@ describe("ZR Express adapter", () => {
 
   it("lists the pickup offices with their wilaya and position, page after page", async () => {
     record({
-      "GET /delivery-pricing/rates": { body: RATES },
+      "POST /territories/search": { body: { items: [{ id: "t-19", code: 19, level: "wilaya", parentId: null }], hasNext: false } },
       "POST /hubs/search": [
         { body: { items: [{ id: "hub-1", name: "Bureau Sétif", isPickupPoint: true, address: { street: "Cité 1014", city: "Sétif", cityTerritoryId: "t-19", coordinates: { lat: 36.19, lng: 5.41 } } }], hasNext: true } },
         { body: { items: [{ id: "hub-2", name: "Dépôt", isPickupPoint: false, address: {} }], hasNext: false } },

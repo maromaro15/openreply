@@ -75,6 +75,16 @@ describe("delivery prices", () => {
     expect(which).toMatch(/^هذي البلدية كاينة في أكثر من ولاية: .*سطيف/);
   });
 
+  it("never tells the shop's own wilaya it is not delivered: the owner answers", async () => {
+    const plan = await planDelivery(turn("التوصيل لجانت شحال؟", [], { homeWilayas: [56] }), company());
+    expect(plan).toMatchObject({ kind: "owner", topic: "rates" });
+    expect(plan?.kind === "owner" && plan.note).toContain("ولاية المحل");
+    // Another wilaya than the shop's: said plainly as before.
+    expect(await lines(turn("التوصيل لجانت شحال؟", [], { homeWilayas: [19] }))).toEqual(["🚚 سمحلي، التوصيل ما يوصلش لـجانت دروك 🙏"]);
+    // The shop's wilaya with a price: the price.
+    expect((await lines(turn("شحال التوصيل لسطيف؟", [], { homeWilayas: [19] })))?.toString()).toContain("🏢 للمكتب: 700 دج");
+  });
+
   it("says plainly where the company does not deliver, or only at home", async () => {
     expect(await lines(turn("التوصيل لجانت شحال؟"))).toEqual(["🚚 سمحلي، التوصيل ما يوصلش لـجانت دروك 🙏"]);
     expect((await lines(turn("شحال التوصيل لإليزي"))) as string[]).toEqual([expect.stringContaining("ما كاينش مكتب تمّا")]);

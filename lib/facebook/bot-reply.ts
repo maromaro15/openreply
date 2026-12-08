@@ -822,8 +822,9 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
 
   // "Where are you?": the shop's branch, never a person (lib/bot/branches.ts).
   const wilayaHints = [typeof answer.order?.wilaya === "string" ? answer.order.wilaya : null, previousDraft?.values.WILAYA];
+  const branches = branchesOf(knowledge);
   const location = planLocation({
-    branches: branchesOf(knowledge),
+    branches,
     customerText,
     pageTexts,
     modelAsked: asksLocation(answer.actions),
@@ -840,6 +841,7 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
             modelAsked: deliveryAsks(answer.actions),
             wilayaHints,
             phoneHint: draft?.values.PHONE ?? null,
+            homeWilayas: branches.flatMap((branch) => (branch.wilaya ? [branch.wilaya] : [])),
             takePhoneSearch: phoneSearches(conversation.workspaceId, conversationId),
           },
           delivery

@@ -7,11 +7,13 @@
  * The older Procolis API (procolis.com) has no official documentation, no
  * offices and no search by phone: not supported (the owner, 2026-12-08).
  *
- * Not settled by the docs, read leniently until the first live call:
- * the delivery type names in the rates ("home", "pickup-point" or the
- * like), the phone format of the search (both national and +213 are tried),
- * and whether a parcel's state comes as a slug or a display name (both are
- * mapped).
+ * Seen on the first live call (2026-12-08): the rates' delivery types are
+ * "home" and "pickup-point", and the wilaya the shop sends from has no
+ * wilaya line, only one line per commune (see getRates).
+ *
+ * Not settled yet, read leniently: the phone format of the search (both
+ * national and +213 are tried), and whether a parcel's state comes as a
+ * slug or a display name (both are mapped).
  */
 import { normalizeWilaya, normalizePhone } from "@/lib/bot/order";
 import { fetchJson, isRecord, numberOrNull, statusKey, text } from "../http";
@@ -120,18 +122,47 @@ async function searchAll(credentials: Credentials, path: string, body: Record<st
   return items;
 }
 
-/** ZR Express's ids of the wilayas, to ours, from its rates (each line names the territory and its code). */
-async function territoryCodes(credentials: Credentials): Promise<Map<string, number>> {
-  const { body } = await call(credentials, "/delivery-pricing/rates");
-  const rates = isRecord(body) && Array.isArray(body.rates) ? body.rates : [];
+/**
+ * ZR Express's territories to our wilayas: a wilaya's id to its code, a
+ * commune's id to its wilaya's code (its parentId). Empty when the search
+ * fails: the caller does without, it never fails the rates or the offices.
+ */
+async function territoryWilayas(credentials: Credentials): Promise<Map<string, number>> {
   const codes = new Map<string, number>();
-  for (const rate of rates) {
-    if (!isRecord(rate)) continue;
-    const code = numberOrNull(rate.toTerritoryCode);
-    if (code && text(rate.toTerritoryId)) codes.set(text(rate.toTerritoryId), code);
+  try {
+    const territories = (await searchAll(credentials, "/territories/search", { orderBy: ["code asc"] })).filter(isRecord);
+    for (const territory of territories) {
+      const code = numberOrNull(territory.code);
+      if (statusKey(text(territory.level)) === "wilaya" && code) codes.set(text(territory.id), code);
+    }
+    for (const territory of territories) {
+      const wilaya = codes.get(text(territory.parentId));
+      if (wilaya && !codes.has(text(territory.id))) codes.set(text(territory.id), wilaya);
+    }
+  } catch {
+    codes.clear();
   }
   return codes;
 }
+
+/** A rate line's office and home prices. */
+function pricesOf(wilaya: number, prices: unknown): DeliveryRate {
+  const rate: DeliveryRate = { wilaya, home: null, office: null };
+  for (const price of Array.isArray(prices) ? prices : []) {
+    if (!isRecord(price)) continue;
+    const amount = numberOrNull(price.price);
+    if (amount === null || amount < 0) continue;
+    if (isOfficeType(text(price.deliveryType))) rate.office = amount;
+    else if (/home|domicile|door/.test(statusKey(text(price.deliveryType)))) rate.home = amount;
+  }
+  return rate;
+}
+
+/** The highest of the prices given, never quoting less than the company will ask. */
+const highest = (values: (number | null)[]): number | null => {
+  const known = values.filter((value): value is number => value !== null);
+  return known.length > 0 ? Math.max(...known) : null;
+};
 
 export const zrExpress: DeliveryAdapter = {
   id: "zr-express",
@@ -155,28 +186,37 @@ export const zrExpress: DeliveryAdapter = {
     const { body } = await call(credentials, "/delivery-pricing/rates");
     if (!isRecord(body) || !Array.isArray(body.rates)) return [];
     const rates = new Map<number, DeliveryRate>();
+    const communes: Record<string, unknown>[] = [];
     for (const line of body.rates) {
       if (!isRecord(line)) continue;
       const level = statusKey(text(line.toTerritoryLevel));
+      if (level === "commune") communes.push(line);
       if (level && level !== "wilaya") continue;
       // ponytail: our 58 wilayas; a code above 58 (the wilayas created since) is left out until our list has them.
       const wilaya = numberOrNull(line.toTerritoryCode);
       if (!wilaya || wilaya < 1 || wilaya > 58) continue;
-      const rate: DeliveryRate = { wilaya, home: null, office: null };
-      for (const price of Array.isArray(line.deliveryPrices) ? line.deliveryPrices : []) {
-        if (!isRecord(price)) continue;
-        const amount = numberOrNull(price.price);
-        if (amount === null || amount < 0) continue;
-        if (isOfficeType(text(price.deliveryType))) rate.office = amount;
-        else if (/home|domicile|door/.test(statusKey(text(price.deliveryType)))) rate.home = amount;
+      rates.set(wilaya, pricesOf(wilaya, line.deliveryPrices));
+    }
+    // The wilaya the shop sends from has no wilaya line: ZR prices each of its
+    // communes (no code on them, their wilaya is their parent territory). A
+    // wilaya line, where there is one, stays its price.
+    if (communes.length > 0) {
+      const wilayaOf = await territoryWilayas(credentials);
+      const byWilaya = new Map<number, DeliveryRate[]>();
+      for (const line of communes) {
+        const wilaya = wilayaOf.get(text(line.toTerritoryId));
+        if (!wilaya || wilaya > 58 || rates.has(wilaya)) continue;
+        byWilaya.set(wilaya, [...(byWilaya.get(wilaya) ?? []), pricesOf(wilaya, line.deliveryPrices)]);
       }
-      rates.set(wilaya, rate);
+      for (const [wilaya, lines] of byWilaya) {
+        rates.set(wilaya, { wilaya, home: highest(lines.map((line) => line.home)), office: highest(lines.map((line) => line.office)) });
+      }
     }
     return [...rates.values()].sort((a, b) => a.wilaya - b.wilaya);
   },
 
   async listOffices(credentials) {
-    const [hubs, codes] = await Promise.all([searchAll(credentials, "/hubs/search", {}), territoryCodes(credentials)]);
+    const [hubs, codes] = await Promise.all([searchAll(credentials, "/hubs/search", {}), territoryWilayas(credentials)]);
     const offices: DeliveryOffice[] = [];
     for (const hub of hubs) {
       if (!isRecord(hub) || hub.isPickupPoint === false) continue;
