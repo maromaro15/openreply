@@ -261,6 +261,11 @@ describe("an empty reply next to pictures", () => {
   it("the colours' list too: the code writes it after the word", () => {
     expect(withPictureWord({ handoff: false, reply: "", actions: [{ type: "list_colours", product: "كورنيار" }] }, false)).toMatchObject({ reply: "تفضل." });
   });
+  it("the delivery lines too, only when a company is connected", () => {
+    const track = { handoff: false, reply: "", actions: [{ type: "track_parcel" }] };
+    expect(withPictureWord(track, false, true)).toMatchObject({ reply: "تفضل." });
+    expect(withPictureWord(track, false)).toBe(track);
+  });
   it("stays as it is otherwise: words already, no pictures, or a handoff", () => {
     for (const output of [
       { handoff: false, reply: "مليح.", actions: pictures },

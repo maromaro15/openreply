@@ -298,7 +298,8 @@ describe("/api/bot/test", () => {
       measured: null,
       voiceExamples: 0,
       // No branch was asked about.
-      location: null,
+      more: null,
+      deliveryOwner: null,
     });
     const prompt = ai.generateJson.mock.calls[0][0];
     expect(prompt.systemInstruction).toContain("Robe Kabyle | Price: 4500 DA");
@@ -322,7 +323,7 @@ describe("/api/bot/test", () => {
     });
     const body = await (await ask({ message: "وين راكم؟" })).json();
     expect(body.data.decision).toEqual({ kind: "reply", text: "📍 العنوان: حي الهواري بومدين، العلمة، سطيف" });
-    expect(body.data.location).toEqual([
+    expect(body.data.more).toEqual([
       "🗺️ الموقع في Google Maps:\nhttps://maps.app.goo.gl/x",
       "🎥 فيديو كيفاش توصل للمحل:\nhttps://www.facebook.com/share/r/y/",
       "مرحبا بيك في أي وقت 🙏 تحتاج حاجة أخرى؟",
@@ -334,9 +335,9 @@ describe("/api/bot/test", () => {
       data: { handoff: false, category: "NONE", reason: "", reply: "مرحبا", actions: [{ type: "send_location", product: "", colours: [] }] },
       result: { text: "", finishReason: "STOP", usage: null },
     });
-    const history = [{ from: "customer", text: "وين راكم؟" }, { from: "page", text: body.data.decision.text }, ...body.data.location.map((text: string) => ({ from: "page", text }))];
+    const history = [{ from: "customer", text: "وين راكم؟" }, { from: "page", text: body.data.decision.text }, ...body.data.more.map((text: string) => ({ from: "page", text }))];
     const next = await (await ask({ message: "مليح، يعطيك الصحة", history })).json();
-    expect(next.data.location).toBeNull();
+    expect(next.data.more).toBeNull();
   });
 
   it("shows the handoff the bot would make, with the guard's reason", async () => {

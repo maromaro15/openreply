@@ -98,6 +98,8 @@ model Workspace {
   // Brand voice (lib/voice): the brand's example exchanges and corrections.
   voiceExamples    VoiceExample[]
   voiceCorrections VoiceCorrection[]
+  // Delivery companies (lib/delivery): the brand's keys, rates and offices.
+  deliveryConnections DeliveryConnection[]
 
   @@index([ownerId])
 }
@@ -423,6 +425,8 @@ enum OperationalEventSource {
   TOKEN_REFRESH
   HEALTH
   SYSTEM
+  /// One call to a delivery company (lib/delivery/store.ts): brand, company, kind, success.
+  DELIVERY
 }
 
 enum OperationalEventLevel {
@@ -1514,4 +1518,49 @@ model SavedAnswer {
   updatedAt   DateTime @updatedAt
 
   @@index([workspaceId, isActive])
+}
+
+// ─── Delivery companies (per workspace, lib/delivery) ───────────────────────
+
+enum DeliveryConnectionStatus {
+  /// Saved, not tried yet.
+  UNTESTED
+  OK
+  /// The company did not answer the last time it was asked.
+  FAILING
+  /// The company refused the keys (wrong, expired or disabled).
+  AUTH_FAILED
+}
+
+/// A brand's account at a delivery company: its keys, and its rates and offices as last read.
+model DeliveryConnection {
+  id               String                   @id @default(cuid())
+  workspaceId      String
+  /// The adapter's id (lib/delivery/providers): "zr-express".
+  provider         String
+  /// The keys, as JSON, encrypted (lib/meta/oauth encryptToken). Never sent to the browser.
+  credentials      String
+  /// The last four characters of each key, for the page: {"apiKey": "a1b2"}.
+  hints            Json                     @default("{}")
+  /// The company the bot quotes rates from, when the brand has several.
+  isDefault        Boolean                  @default(false)
+  status           DeliveryConnectionStatus @default(UNTESTED)
+  lastError        String?
+  lastCheckedAt    DateTime?
+  /// lib/delivery/types.ts DeliveryRate[], refreshed once a day.
+  rates            Json?
+  ratesUpdatedAt   DateTime?
+  /// lib/delivery/types.ts DeliveryOffice[], refreshed once a day.
+  offices          Json?
+  officesUpdatedAt DateTime?
+  /// When the "the company stopped answering" alert last went out: at most one an hour.
+  alertedAt        DateTime?
+  createdAt        DateTime                 @default(now())
+  updatedAt        DateTime                 @updatedAt
+
+  /// The brand's keys go with the brand.
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, provider])
+  @@index([workspaceId])
 }

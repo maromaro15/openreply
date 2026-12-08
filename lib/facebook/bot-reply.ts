@@ -35,7 +35,7 @@ import { Prisma, type FacebookConversation, type FacebookMessage, type FacebookP
 import { prisma } from "@/lib/db/client";
 import { getBotHistoryMessages, getBotMaxFullCards } from "@/lib/ai/env";
 import { enqueueHandoffAlerts } from "@/lib/alerts/dispatch";
-import { answerCustomer } from "@/lib/bot/answer";
+import { answerCustomer, PICTURE_WORD } from "@/lib/bot/answer";
 import { loadVoiceForBot } from "@/lib/voice/store";
 import { handoffText, SYSTEM_REASONS, type BotDecision } from "@/lib/bot/classify";
 import { getBotSettings, listKnowledge, type BotSettingsView } from "@/lib/bot/knowledge";
@@ -64,6 +64,8 @@ import { messageMetadata } from "./echoes";
 import { FacebookApiError, sendMessage } from "./graph";
 import { handOffConversation } from "./handoff";
 import { askOwner, askOwnerSetup, openQuestions } from "@/lib/questions/ask";
+import { aboutParcel, deliveryAnswers, deliveryAsks, phoneSearches, planDelivery, ratesSaid, withDelivery, withoutDeliveryActions } from "@/lib/delivery/bot";
+import { botDelivery } from "@/lib/delivery/store";
 import { pageToken } from "./pages";
 import { botReplyJobId, FB_BOT_REPLY_JOB, getFacebookQueue, type FacebookBotReplyJob } from "./queue";
 import { isBotWindowOpen } from "./window";
@@ -748,12 +750,20 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
     conversation.workspaceId,
     messages.filter((message) => message.from === "customer").map((message) => message.text)
   );
+  // What the Page said, and the customer's words this turn, as the code's planners read them.
+  const pageTexts = history.filter((message) => message.direction === "OUTBOUND" && message.text && message.sendStatus !== "FAILED").map((message) => message.text!);
+  const customerText = pending.map((message) => message.text ?? message.transcript ?? "").filter(Boolean).join("\n");
+  // The brand's delivery company: its prices and parcels, asked by the code (lib/delivery/bot.ts).
+  const delivery = await botDelivery(conversation.workspaceId).catch((error) => {
+    console.error(`[Facebook bot] ${conversationId}: delivery companies not read:`, error instanceof Error ? error.message : error);
+    return null;
+  });
   const answer = await answerCustomer({
     businessName: settings.businessName,
     pageName: page.name,
     instructions: settings.instructions,
-    // With the owner's saved answers about the shop itself.
-    knowledge: [...knowledge, ...catalog.savedFaq],
+    // With the owner's saved answers about the shop itself, and the delivery prices this conversation was given.
+    knowledge: [...knowledge, ...catalog.savedFaq, ...(delivery ? ratesSaid(pageTexts) : [])],
     campaign: campaign
       ? { name: campaign.name, botContext: campaign.botContext, landingUrl: landingUrlFor(campaign) }
       : null,
@@ -768,6 +778,7 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
     // The buyer's sizes: the model reads them, the code computes (lib/catalog/calc.ts).
     measure: catalog.products.length > 0,
     ...(post ? { models: post.prompt } : {}),
+    ...(delivery ? { delivery: { company: delivery.company } } : {}),
   }, {
     calculator: {
       products: catalog.products,
@@ -810,14 +821,32 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
   const orderReady = isOrderReady(settings, answer.customerState, draft);
 
   // "Where are you?": the shop's branch, never a person (lib/bot/branches.ts).
+  const wilayaHints = [typeof answer.order?.wilaya === "string" ? answer.order.wilaya : null, previousDraft?.values.WILAYA];
   const location = planLocation({
     branches: branchesOf(knowledge),
-    customerText: pending.map((message) => message.text ?? message.transcript ?? "").filter(Boolean).join("\n"),
-    pageTexts: history.filter((message) => message.direction === "OUTBOUND" && message.text && message.sendStatus !== "FAILED").map((message) => message.text!),
+    customerText,
+    pageTexts,
     modelAsked: asksLocation(answer.actions),
-    wilayaHints: [typeof answer.order?.wilaya === "string" ? answer.order.wilaya : null, previousDraft?.values.WILAYA],
+    wilayaHints,
   });
-  const locating = location !== null && locationAnswers(answer.decision);
+  const locating = location !== null && locationAnswers(answer.decision) && !(delivery && aboutParcel(customerText, delivery));
+  // Delivery prices and parcels: the company's own figures in fixed words, never the model's.
+  const deliveryPlan =
+    delivery && !locating && deliveryAnswers(answer.decision)
+      ? await planDelivery(
+          {
+            customerText,
+            pageTexts,
+            modelAsked: deliveryAsks(answer.actions),
+            wilayaHints,
+            phoneHint: draft?.values.PHONE ?? null,
+            takePhoneSearch: phoneSearches(conversation.workspaceId, conversationId),
+          },
+          delivery
+        )
+      : null;
+  // What the model could say besides, guard-checked: kept next to the code's answer.
+  const own = answer.decision.kind === "reply" ? answer.decision.text : (answer.decision.partial ?? null);
 
   // What goes to the customer: the model's reply, or, once the owner is asked, the waiting message.
   let reply = answer.decision.kind === "reply" ? answer.decision.text : null;
@@ -826,6 +855,21 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
   let more: string[] = [];
   if (locating) {
     [reply, ...more] = withLocation(reply, location, asksLocation(answer.actions));
+  } else if (deliveryPlan?.kind === "reply") {
+    [reply, ...more] = withDelivery(own, deliveryPlan, Object.values(PICTURE_WORD));
+  } else if (deliveryPlan?.kind === "owner") {
+    // The company did not answer, or said what the bot cannot word: never a made-up
+    // price or status. The owner is asked on Telegram, else a person answers.
+    const partial = own && !(Object.values(PICTURE_WORD) as string[]).includes(own) ? own : undefined;
+    const asked = ask
+      ? await askOwner({ setup: ask, conversation, triggerMid, output: answer.modelOutput, partial, buyerText: customerText.replace(/\n/g, " / "), open, products: catalog.products, note: deliveryPlan.note })
+      : null;
+    if (!asked || asked.kind === "unreachable") {
+      return handOff(conversation, triggerMid, { kind: "handoff", category: "OTHER", reason: deliveryPlan.note, source: "system", partial }, settings, { codes });
+    }
+    if (asked.text === null) return "waiting_owner";
+    reply = asked.text;
+    askedOwner = true;
   } else if (answer.decision.kind === "handoff") {
     // The answer is simply not known: the owner is asked and the conversation
     // stays here. Only the model's own NOT_IN_KB: a reply the guard refused,
@@ -862,9 +906,9 @@ export async function processBotReplyJob(job: Job<FacebookBotReplyJob>): Promise
   // The pictures this conversation sent, never sent again.
   // ponytail: read from the messages the bot reads back (BOT_HISTORY_MESSAGES), not the whole thread.
   let already = new Set<string>();
-  // ponytail: a turn with the address sends no pictures; the customer asks again for them.
-  const actions = locating ? [] : pictureActions(answer.actions);
-  if (!askedOwner && !locating && speaksOfColours(reply, actions)) {
+  // ponytail: a turn with the address or a delivery answer sends no pictures; the customer asks again for them.
+  const actions = locating || deliveryPlan ? [] : withoutDeliveryActions(pictureActions(answer.actions));
+  if (!askedOwner && !locating && !deliveryPlan && speaksOfColours(reply, actions)) {
     const products = await loadActionProducts(conversation.workspaceId);
     already = sentPictures(history, products);
     const canSend = publicBaseUrl() !== null;

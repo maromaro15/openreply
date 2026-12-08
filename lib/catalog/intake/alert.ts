@@ -165,13 +165,26 @@ export async function sendCatalogAlert(input: {
  * What a shop owner changed in the dashboard (lib/agency/shop-changes.ts), to
  * the same people as the catalog alert. Never throws for a send that fails.
  */
-export async function sendChangeAlert(input: { workspaceId: string; who: string; changes: string[] }): Promise<{ sent: number; failed: number }> {
+export async function sendChangeAlert(input: {
+  workspaceId: string;
+  who: string;
+  changes: string[];
+  /** Other news in the same shape (lib/delivery/store.ts): its title, labels and page. */
+  title?: string;
+  whoLabel?: string;
+  open?: string;
+  path?: string;
+}): Promise<{ sent: number; failed: number }> {
   const workspace = await prisma.workspace.findUnique({ where: { id: input.workspaceId }, select: { name: true, ownerId: true } });
   if (!workspace || !input.changes.length) return { sent: 0, failed: 0 };
   const batch = randomUUID();
+  const { title, whoLabel, open } = input;
   return sendToTargets(
     await alertTargets(input.workspaceId, workspace.ownerId),
-    { kind: "change", content: { brandName: workspace.name, who: input.who, changes: input.changes, link: appLink("/facebook/products") } },
+    {
+      kind: "change",
+      content: { brandName: workspace.name, who: input.who, changes: input.changes, link: appLink(input.path ?? "/facebook/products"), title, whoLabel, open },
+    },
     (recipientId) => `change:${batch}:${recipientId}`
   );
 }

@@ -2,7 +2,9 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { jsonError, requireWorkspace } from "@/lib/agency/http";
 import { colourReply, photoWords, planActions, sentPictureKeys, sentText, speaksOfColours, type ActionPlan } from "@/lib/bot/actions";
-import { answerCustomer } from "@/lib/bot/answer";
+import { answerCustomer, PICTURE_WORD } from "@/lib/bot/answer";
+import { aboutParcel, deliveryAnswers, deliveryAsks, planDelivery, ratesSaid, withDelivery, withoutDeliveryActions } from "@/lib/delivery/bot";
+import { botDelivery } from "@/lib/delivery/store";
 import { asksLocation, branchesOf, locationAnswers, pictureActions, planLocation, withLocation } from "@/lib/bot/branches";
 import { handoffText, SYSTEM_REASONS, type BotDecision } from "@/lib/bot/classify";
 import { getBotMaxFullCards } from "@/lib/ai/env";
@@ -89,12 +91,19 @@ export async function POST(request: NextRequest) {
   // Whatever the browser sends back is checked again, like a stored draft.
   const previousDraft = parseOrderDraft(parsed.data.order ?? null);
   const { handoffMessage } = settings;
+  const pageTexts = parsed.data.history.filter((line) => line.from === "page").map((line) => line.text);
+  // The brand's delivery company, as on Messenger (lib/delivery/bot.ts).
+  // No alert from a try, as the page says.
+  const delivery = await botDelivery(context.workspaceId, { alert: false }).catch((error) => {
+    console.error("[bot test] delivery companies not read:", error instanceof Error ? error.message : error);
+    return null;
+  });
   const answer = await answerCustomer({
     businessName: settings.businessName,
     pageName: context.workspace.name,
     instructions: settings.instructions,
-    // With the owner's saved answers about the shop itself, as in a conversation.
-    knowledge: [...knowledge, ...catalog.savedFaq],
+    // With the owner's saved answers about the shop itself and the delivery prices given, as in a conversation.
+    knowledge: [...knowledge, ...catalog.savedFaq, ...(delivery ? ratesSaid(pageTexts) : [])],
     campaign: campaign ? { name: campaign.name, botContext: campaign.botContext, landingUrl: landingUrlFor(campaign) } : null,
     history: [
       ...parsed.data.history.map((message) => ({ from: message.from, by: "bot" as const, text: message.text })),
@@ -109,6 +118,7 @@ export async function POST(request: NextRequest) {
     // The buyer's sizes: the model reads them, the code computes, as on Messenger.
     measure: catalog.products.length > 0,
     ...(post ? { models: post.prompt } : {}),
+    ...(delivery ? { delivery: { company: delivery.company } } : {}),
   }, {
     calculator: {
       products: catalog.products,
@@ -132,21 +142,49 @@ export async function POST(request: NextRequest) {
       ? { kind: "handoff" as const, category: "ORDER_READY" as const, reason: readyReason, source: "system" as const }
       : answer.decision;
   // "Where are you?": the shop's branch, as on Messenger (lib/bot/branches.ts).
+  const wilayaHints = [typeof answer.order?.wilaya === "string" ? answer.order.wilaya : null, previousDraft?.values.WILAYA];
   const location = planLocation({
     branches: branchesOf(knowledge),
     customerText: parsed.data.message,
-    pageTexts: parsed.data.history.filter((line) => line.from === "page").map((line) => line.text),
+    pageTexts,
     modelAsked: asksLocation(answer.actions),
-    wilayaHints: [typeof answer.order?.wilaya === "string" ? answer.order.wilaya : null, previousDraft?.values.WILAYA],
+    wilayaHints,
   });
-  let locationLines: string[] | null = null;
-  if (location && locationAnswers(decision)) {
+  // The messages after the first, each its own: the address, map and video, or the rest of a delivery answer.
+  let more: string[] | null = null;
+  /** The delivery company could not answer: the note the owner would get on Telegram. */
+  let deliveryOwner: string | null = null;
+  if (location && locationAnswers(decision) && !(delivery && aboutParcel(parsed.data.message, delivery))) {
     const [first, ...rest] = withLocation(decision.kind === "reply" ? decision.text : null, location, asksLocation(answer.actions));
     decision = { kind: "reply", text: first };
-    locationLines = rest;
+    more = rest;
+  } else if (delivery && deliveryAnswers(decision)) {
+    // Delivery prices and parcels, as on Messenger: the company's figures in fixed words.
+    const plan = await planDelivery(
+      {
+        customerText: parsed.data.message,
+        pageTexts,
+        modelAsked: deliveryAsks(answer.actions),
+        wilayaHints,
+        phoneHint: order?.values.PHONE ?? null,
+        // The shop's own team, trying: their own parcels, bounded by the try's own limit.
+        takePhoneSearch: async () => true,
+      },
+      delivery
+    );
+    const own = decision.kind === "reply" ? decision.text : (decision.partial ?? null);
+    if (plan?.kind === "reply") {
+      const [first, ...rest] = withDelivery(own, plan, Object.values(PICTURE_WORD));
+      decision = { kind: "reply", text: first };
+      more = rest;
+    } else if (plan?.kind === "owner") {
+      const partial = own && !(Object.values(PICTURE_WORD) as string[]).includes(own) ? own : undefined;
+      decision = { kind: "handoff", category: "NOT_IN_KB", reason: plan.note, source: "system", ...(partial ? { partial } : {}) };
+      deliveryOwner = plan.note;
+    }
   }
-  // As on Messenger: a turn with the address sends no pictures.
-  const actions = locationLines ? [] : pictureActions(answer.actions);
+  // As on Messenger: a turn with the address or a delivery answer sends no pictures.
+  const actions = more || deliveryOwner ? [] : withoutDeliveryActions(pictureActions(answer.actions));
   // The pictures it would send after its words, checked against the catalog as on Messenger:
   // the ones the model asked for, or the models to choose from, each with its size and price.
   const choices = answer.measured?.kind === "choose" ? answer.measured.productIds : [];
@@ -220,8 +258,10 @@ export async function POST(request: NextRequest) {
       orderLines: order ? orderSummary(order, settings.orderFields).map(({ field, value }) => ({ field, value })) : [],
       orderReady: orderReady ? { reason: readyReason } : null,
       pictures,
-      /** The address, map, video and friendly line after the reply, each its own message, as on Messenger. */
-      location: locationLines,
+      /** The address, map and video, or the rest of a delivery answer, after the reply: each its own message, as on Messenger. */
+      more,
+      /** The delivery company did not answer: what the owner is asked on Telegram, as on Messenger. */
+      deliveryOwner,
       attempts: answer.attempts,
       /** What the calculator made of the buyer's sizes, when the model read some. */
       measured: answer.measured ?? null,

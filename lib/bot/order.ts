@@ -405,6 +405,21 @@ for (const [number, french, arabic, others] of WILAYA_TABLE) {
   }
 }
 
+/**
+ * A place's key, as wilaya spellings are compared: folded, without articles
+ * and fillers, its words joined ("Bordj Bou Arréridj" and «برج بوعريريج»
+ * each give one key). lib/delivery/places.ts keys the communes the same way.
+ */
+export function placeKey(text: string): string {
+  const words = placeWords(text);
+  return words.clean.join("") || words.all.join("");
+}
+
+/** Every spelling of each wilaya (French, Arabic, others), by number. */
+export function wilayaSpellings(): readonly { number: number; spellings: readonly string[] }[] {
+  return WILAYA_TABLE.map(([number, french, arabic, others]) => ({ number, spellings: [french, arabic, ...others] }));
+}
+
 const SHORT_CLITICS = ["ب", "ل", "ف", "و"];
 
 function wilayaOfWords(words: PlaceWords): Wilaya | null {

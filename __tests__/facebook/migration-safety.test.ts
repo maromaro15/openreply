@@ -23,6 +23,8 @@ const FIRST_BRANCH_MIGRATION = "20261125120000_facebook_messenger";
 const ADDED_TO_ORIGINAL_TYPES: Record<string, string[]> = {
   // The read-only brand owner (20261130100000_workspace_viewer_role).
   WorkspaceRole: ["VIEWER"],
+  // The calls to delivery companies, in the operations log (20261208120000_delivery_connections).
+  OperationalEventSource: ["DELIVERY"],
 };
 const KNOWN_BRANCH_MIGRATIONS = [
   FIRST_BRANCH_MIGRATION,

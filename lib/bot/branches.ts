@@ -99,7 +99,7 @@ export function nearestBranch(branches: Branch[], wilaya: number): Branch {
 
 // ─── Reading the customer ───────────────────────────────────────────────────
 
-const fold = (text: string) =>
+export const fold = (text: string) =>
   text
     .normalize("NFKD")
     .replace(/[\p{M}\p{Cf}ـ]/gu, "")

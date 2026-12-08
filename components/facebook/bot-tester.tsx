@@ -49,8 +49,8 @@ type Turn =
       orderLines: OrderLine[];
       orderReady: { reason: string } | null;
       pictures: Pictures | null;
-      /** The address, map, video and friendly line after its words, each its own message. */
-      location: string[] | null;
+      /** The address, map and video, or the rest of a delivery answer, after its words: each its own message. */
+      more: string[] | null;
       attempts: number;
     };
 
@@ -154,7 +154,7 @@ export default function BotTester({ botEnabled, aiConfigured }: { botEnabled: bo
         : turn.decision.kind === "reply"
           ? [
               { from: "page", text: turn.decision.text },
-              ...(turn.location ?? []).map((text) => ({ from: "page" as const, text: text.slice(0, 2000) })),
+              ...(turn.more ?? []).map((text) => ({ from: "page" as const, text: text.slice(0, 2000) })),
               ...(turn.pictures?.sets ?? []).flatMap((set) =>
                 (set.history ?? [`[sent pictures: ${set.cards.map((card) => card.title).join(" · ")}]`]).map((text) => ({
                   from: "page" as const,
@@ -197,7 +197,7 @@ export default function BotTester({ botEnabled, aiConfigured }: { botEnabled: bo
           orderLines: payload.data.orderLines ?? [],
           orderReady: payload.data.orderReady ?? null,
           pictures: payload.data.pictures ?? null,
-          location: payload.data.location ?? null,
+          more: payload.data.more ?? null,
           attempts: payload.data.attempts ?? 1,
         },
       ]);
@@ -266,7 +266,7 @@ export default function BotTester({ botEnabled, aiConfigured }: { botEnabled: bo
                   <p dir="auto" className="whitespace-pre-wrap">{turn.decision.text}</p>
                   <p className="mt-1 text-[10px] text-white/75">{t("Bot")}</p>
                 </div>
-                {turn.location?.map((text, index) => <BotBubble key={index} text={text} />)}
+                {turn.more?.map((text, index) => <BotBubble key={index} text={text} />)}
                 {turn.pictures && <PicturesNote pictures={turn.pictures} />}
                 <CustomerNote turn={turn} />
                 {turn.orderReady && (

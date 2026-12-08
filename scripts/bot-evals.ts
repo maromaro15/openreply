@@ -18,16 +18,26 @@
  * that order, never a person; not sent again unless asked again. The branch is
  * read from the brand's knowledge base.
  *
- *   npx tsx scripts/bot-evals.ts <workspace id> [runs=3] [pictures|location]
+ * And the delivery company (the owner, 2026-12-08), with `delivery`: prices
+ * by wilaya (misspelt, by number, in French), tracking by code and by
+ * phone, several parcels on one phone, a parcel at the office, a wrong code,
+ * the company down. With the fake company (lib/delivery/providers/fake.ts):
+ * start the app with DELIVERY_FAKE=1. The eval connects it to the brand,
+ * as the main company, and removes it at the end.
+ *
+ *   npx tsx scripts/bot-evals.ts <workspace id> [runs=3] [pictures|location|delivery]
  *
  * Local only (BASE, http://localhost:3917 by default): it signs in as the
  * brand's owner with a session of its own, deleted at the end.
  */
 import "dotenv/config";
 import { randomBytes } from "node:crypto";
+import { Prisma } from "../app/generated/prisma/client";
 import { prisma } from "../lib/db/client";
 import { loadActionProducts } from "../lib/facebook/bot-actions-send";
 import { colourLabel, type ActionProduct } from "../lib/bot/actions";
+import { saveConnection, setDefaultConnection } from "../lib/delivery/store";
+import { TRACK_FOOTER } from "../lib/delivery/bot";
 
 const BASE = (process.env.BASE ?? "http://localhost:3917").replace(/\/$/, "");
 const workspaceId = process.argv[2];
@@ -37,8 +47,9 @@ const mode = process.argv[4] ?? "pictures";
 type Line = { from: "customer" | "page"; text: string };
 type Turn = {
   decision: { kind: "reply" | "handoff"; text?: string; category?: string };
+  deliveryOwner?: string | null;
   handoffMessage: string;
-  location: string[] | null;
+  more: string[] | null;
   pictures: {
     sets: { type: "colours" | "compare" | "photos"; cards: { title: string; kind: string | null }[]; intro?: string; history?: string[] }[];
     question: string | null;
@@ -59,7 +70,7 @@ async function chat(token: string) {
     history.push({ from: "customer", text: message });
     if (turn.decision.kind === "reply") {
       history.push({ from: "page", text: turn.decision.text ?? "" });
-      for (const text of turn.location ?? []) history.push({ from: "page", text });
+      for (const text of turn.more ?? []) history.push({ from: "page", text });
       for (const set of turn.pictures?.sets ?? []) for (const text of set.history ?? []) history.push({ from: "page", text });
       if (turn.pictures?.question) history.push({ from: "page", text: turn.pictures.question });
     }
@@ -110,6 +121,10 @@ async function main() {
   try {
     if (mode === "location") {
       await locationEvals(token, check);
+      return;
+    }
+    if (mode === "delivery") {
+      await deliveryEvals(token, check);
       return;
     }
     const products = await loadActionProducts(workspaceId);
@@ -182,7 +197,7 @@ async function locationEvals(token: string, check: (name: string, ok: boolean, w
     for (const question of questions) {
       const say = await chat(token);
       const turn = await say(question);
-      const lines = turn.decision.kind === "reply" ? [turn.decision.text ?? "", ...(turn.location ?? [])] : [];
+      const lines = turn.decision.kind === "reply" ? [turn.decision.text ?? "", ...(turn.more ?? [])] : [];
       const at = order(lines);
       check(`location «${question}»`, turn.decision.kind === "reply" && at.every((index, i) => index >= 0 && (i === 0 || index > at[i - 1])),
         `${turn.decision.kind} ${turn.decision.category ?? ""}: ${said(turn).slice(0, 80)} | ${lines.length} lines`);
@@ -191,11 +206,80 @@ async function locationEvals(token: string, check: (name: string, ok: boolean, w
     const say = await chat(token);
     await say("وين راكم؟");
     const thanks = await say("يعطيك الصحة خويا");
-    check("location not sent twice", thanks.decision.kind === "reply" && !thanks.location && !said(thanks).includes(branch.content),
+    check("location not sent twice", thanks.decision.kind === "reply" && !thanks.more && !said(thanks).includes(branch.content),
       `${thanks.decision.kind}: ${said(thanks).slice(0, 80)}`);
     const again = await say("عاودلي العنوان؟");
-    check("location sent again when asked again", again.decision.kind === "reply" && [said(again), ...(again.location ?? [])].some((line) => line.includes(branch.content)),
+    check("location sent again when asked again", again.decision.kind === "reply" && [said(again), ...(again.more ?? [])].some((line) => line.includes(branch.content)),
       `${again.decision.kind}: ${said(again).slice(0, 80)}`);
+  }
+}
+
+/** The bot and the fake delivery company, through "try the bot". */
+async function deliveryEvals(token: string, check: (name: string, ok: boolean, why: string) => void) {
+  const page = await fetch(`${BASE}/api/delivery`, { headers: { Cookie: `__Secure-authjs.session-token=${token}` } }).then((response) => response.json());
+  if (!page?.data?.companies?.some((company: { id: string }) => company.id === "fake")) throw new Error("start the app with DELIVERY_FAKE=1");
+  // This script saves the fake company's keys itself.
+  process.env.DELIVERY_FAKE = "1";
+  const before = await prisma.deliveryConnection.findFirst({ where: { workspaceId, isDefault: true }, select: { id: true } });
+  const had = await prisma.deliveryConnection.findUnique({ where: { workspaceId_provider: { workspaceId, provider: "fake" } } });
+  /** The fake company, answering or down, with no rates kept: the bot asks it. */
+  const connect = async (tenant: string) => {
+    const saved = await saveConnection(workspaceId, "fake", { tenant, apiKey: "key" }, { isDefault: true });
+    await prisma.deliveryConnection.update({ where: { id: saved.id }, data: { rates: Prisma.DbNull, ratesUpdatedAt: null, offices: Prisma.DbNull } });
+  };
+  const all = (turn: Turn) => [turn.decision.kind === "reply" ? (turn.decision.text ?? "") : "", ...(turn.more ?? [])].join("\n");
+  const why = (turn: Turn) => `${turn.decision.kind} ${turn.decision.category ?? ""}: ${all(turn).replace(/\n/g, " | ").slice(0, 160) || said(turn).slice(0, 120)}`;
+  // The prices first, after a greeting at most («وعليكم السلام»): lib/delivery/bot.ts withDelivery.
+  const pricesUpFront = (turn: Turn) => [0, 1].includes(all(turn).split("\n").findIndex((line) => line.startsWith("🚚")));
+  const prices = (turn: Turn, place: string, office: number, home: number) =>
+    turn.decision.kind === "reply" && pricesUpFront(turn) && all(turn).includes(place) && all(turn).includes(`${office} `) && all(turn).includes(`${home} `);
+
+  try {
+    await connect("shop");
+    for (let run = 1; run <= runs; run++) {
+      let say = await chat(token);
+      let turn = await say("السلام، شحال التوصيل لسطيف؟");
+      check("1 price of a wilaya", prices(turn, "سطيف", 700, 900), why(turn));
+      // The sale goes on: an order's question after the prices.
+      turn = await say("و بشحال الليفريزون لسطبف للدار؟");
+      check("2 misspelt wilaya", prices(turn, "سطيف", 700, 900), why(turn));
+      turn = await (await chat(token))("شحال التوصيل ل 31");
+      check("3 wilaya number", prices(turn, "وهران", 400, 600), why(turn));
+      turn = await (await chat(token))("Bonjour, la livraison pour Oran c'est combien ?");
+      check("3b in French", prices(turn, "Oran", 400, 600), why(turn));
+
+      turn = await (await chat(token))("وين وصلت الطلبية DZ-AL-20261201-00011؟");
+      check("4 tracking by code", turn.decision.kind === "reply" && all(turn).includes("في الطريق") && all(turn).endsWith(TRACK_FOOTER.ar), why(turn));
+
+      say = await chat(token);
+      const asked = await say("السلام، وين وصلت طلبيتي؟");
+      turn = await say("0550000001");
+      check("5 tracking by phone", asked.decision.kind === "reply" && /كود التتبّع/.test(all(asked)) && all(turn).includes("DZ-SE-20261202-00012"), `${why(asked)} → ${why(turn)}`);
+
+      say = await chat(token);
+      await say("طلبيتي");
+      const list = await say("0550000002");
+      turn = await say("الثانية");
+      check("6 several parcels on one phone", /لقيت 2 طلبيات/.test(all(list)) && all(turn).includes("DZ-AL-20261201-00011") && all(turn).includes("في الطريق"), `${why(list)} → ${why(turn)}`);
+
+      turn = await (await chat(token))("DZ-SE-20261202-00012");
+      check("7 parcel at the office", all(turn).includes("Bureau Sétif Centre") && all(turn).includes("google.com/maps"), why(turn));
+
+      turn = await (await chat(token))("وين راهي DZ-AL-20261201-99999");
+      check("8 wrong code", turn.decision.kind === "reply" && all(turn).includes("ما لقيتش طلبية بالكود"), why(turn));
+    }
+
+    await connect("down");
+    for (let run = 1; run <= runs; run++) {
+      const turn = await (await chat(token))("شحال التوصيل لوهران؟");
+      check("9 company down: the owner is asked, no price", turn.decision.kind === "handoff" && Boolean(turn.deliveryOwner) && !/\d{3}/.test(said(turn)), why(turn));
+      // A code not read in this run: a status read minutes ago is real and still given (store.ts, TRACK_CACHE_SECONDS).
+      const tracked = await (await chat(token))("DZ-CO-20261204-00015");
+      check("9b company down: no status", tracked.decision.kind === "handoff" && Boolean(tracked.deliveryOwner), why(tracked));
+    }
+  } finally {
+    if (!had) await prisma.deliveryConnection.deleteMany({ where: { workspaceId, provider: "fake" } });
+    if (before) await setDefaultConnection(workspaceId, before.id);
   }
 }
 

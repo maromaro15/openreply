@@ -98,7 +98,7 @@ describe("the actions schema", () => {
     expect(items.type).toBe("OBJECT");
     const properties = items.properties as Record<string, Record<string, unknown>>;
     expect(Object.keys(properties)).toEqual(["type", "product", "colours", "products"]);
-    expect(properties.type).toMatchObject({ type: "STRING", enum: ["send_colours", "send_photos", "compare", "send_location"] });
+    expect(properties.type).toMatchObject({ type: "STRING", enum: ["send_colours", "send_photos", "compare", "send_location", "delivery_price", "track_parcel"] });
     expect(properties.product.type).toBe("STRING");
     expect(properties.colours).toMatchObject({ type: "ARRAY", items: { type: "STRING" } });
     expect(properties.products).toMatchObject({ type: "ARRAY", items: { type: "STRING" } });

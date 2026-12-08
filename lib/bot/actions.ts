@@ -24,9 +24,9 @@ export const ACTIONS_RESPONSE_SCHEMA: Record<string, unknown> = {
     properties: {
       type: {
         type: "STRING",
-        enum: ["send_colours", "send_photos", "compare", "send_location"],
+        enum: ["send_colours", "send_photos", "compare", "send_location", "delivery_price", "track_parcel"],
         description:
-          "send_colours: one picture per colour of one product; send_photos: the photos of one colour (or of the product) not sent yet, a few at a time; compare: one carousel card per product, for a customer hesitating between products or when you are not sure which one they mean; send_location: the shop's address, map and directions video",
+          "send_colours: one picture per colour of one product; send_photos: the photos of one colour (or of the product) not sent yet, a few at a time; compare: one carousel card per product, for a customer hesitating between products or when you are not sure which one they mean; send_location: the shop's address, map and directions video; delivery_price: the delivery company's prices to the customer's place; track_parcel: where the customer's parcel is",
       },
       product: {
         type: "STRING",
@@ -841,6 +841,21 @@ const ACTIONS_GUIDE = [
   "At most one compare and one send_photos per answer. Pictures the conversation already sent are never sent again: the system leaves them out.",
   "Your reply must still answer on its own, as if no picture were sent: the pictures may fail to send. Do not write that they are on their way or here («ها هي», «هادو هما», «voici»).",
 ].join("\n");
+
+/**
+ * The "## DELIVERY" section, for a brand with a delivery company connected
+ * (lib/delivery/bot.ts answers). No digit, for the guard.
+ */
+export function deliveryPromptSection(company: string): string {
+  return [
+    "## DELIVERY",
+    `The shop ships with ${company.replace(/\d/g, "")}. The system asks the company itself: you never write a delivery price, a delay, a parcel's status or an office yourself.`,
+    'Next to your reply, in the actions list (leave "product" and "colours" empty):',
+    "- delivery_price: when the customer asks how much delivery costs, to a wilaya, a town or in general («شحال التوصيل لسطيف», «livraison combien»), or whether you deliver somewhere. The system sends the office and home prices for their place, or asks which wilaya. Do not ask the wilaya yourself for this, and never hand off for it. If they asked nothing else, leave your reply empty; otherwise answer only the rest of their message and go on with the sale.",
+    "- track_parcel: when the customer asks where their order or parcel is or what its status is, or sends a tracking code («وين وصلت طلبيتي», «طلبيتي», «ma commande»). The system asks for the tracking code or the phone, and sends the status. Do not ask for the code yourself and never hand off for it. Leave your reply empty unless they asked something else.",
+    "Delivery prices the conversation already gave are in the knowledge base: you may use them in an order's summary.",
+  ].join("\n");
+}
 
 /** The "## ACTIONS" section of the system instruction. It holds no digit, for the guard. */
 export function actionsPromptSection(): string {

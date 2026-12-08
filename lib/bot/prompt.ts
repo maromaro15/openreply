@@ -10,7 +10,7 @@
  */
 import type { GeminiContent } from "@/lib/ai/gemini";
 import { DEFAULT_HANDOFF_MESSAGE, formatKnowledgeBase, KNOWLEDGE_MAX_CHARS } from "./knowledge";
-import { ACTIONS_RESPONSE_SCHEMA, actionsPromptSection } from "./actions";
+import { ACTIONS_RESPONSE_SCHEMA, actionsPromptSection, deliveryPromptSection } from "./actions";
 import type { GuardSources } from "./guard";
 import { MEASURE_SCHEMA, MEASURE_SECTION } from "./measure";
 import { formatOrderSection, ORDER_RESPONSE_SCHEMA, type OrderDraft, type OrderFieldValue } from "./order";
@@ -67,6 +67,8 @@ export interface PromptInput {
    * buyer chose (the code decides it, lib/catalog/models.ts), or null.
    */
   models?: { names: string[]; chosen: string | null };
+  /** The brand's delivery company, when one is connected (lib/delivery/bot.ts): prices and parcels go through it. */
+  delivery?: { company: string };
 }
 
 /**
@@ -254,6 +256,7 @@ export function buildSystemInstruction(input: Omit<PromptInput, "history">): str
     parts.push(actionsPromptSection());
     if (input.measure) parts.push(MEASURE_SECTION);
   }
+  if (input.delivery) parts.push(deliveryPromptSection(input.delivery.company));
   // One line, like every brand value in the prompt: it can never open a section.
   const handoffMessage = input.handoffMessage?.replace(/\s+/g, " ").trim() || DEFAULT_HANDOFF_MESSAGE;
   parts.push(
@@ -261,9 +264,14 @@ export function buildSystemInstruction(input: Omit<PromptInput, "history">): str
       "HANDING OFF",
       [
         `The shop's handoff message, word for word: «${handoffMessage}»`,
-        "Answer what you know and hand off only the part you do not. Example: asked for the colours (on the product's card) and the delivery to a wilaya (not in the knowledge base), give the colours, then end with the handoff message about the delivery, e.g. «… وعلى التوصيل لسطيف، " +
-          handoffMessage +
-          "».",
+        // With a delivery company connected, its prices go through delivery_price: another example.
+        input.delivery
+          ? "Answer what you know and hand off only the part you do not. Example: asked for the colours (on the product's card) and whether it can be installed at home (not in the knowledge base), give the colours, then end with the handoff message about the installation, e.g. «… وعلى التركيب، " +
+            handoffMessage +
+            "»."
+          : "Answer what you know and hand off only the part you do not. Example: asked for the colours (on the product's card) and the delivery to a wilaya (not in the knowledge base), give the colours, then end with the handoff message about the delivery, e.g. «… وعلى التوصيل لسطيف، " +
+            handoffMessage +
+            "».",
       ].join("\n")
     )
   );

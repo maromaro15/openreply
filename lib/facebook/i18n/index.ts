@@ -71,6 +71,7 @@ export function moduleTitle(pathname: string): FbStaticKey | null {
   if (under("/facebook/knowledge/suggestions")) return "Suggestions to review";
   if (under("/facebook/knowledge")) return "Knowledge base";
   if (under("/facebook/voice")) return "Brand voice";
+  if (under("/facebook/delivery")) return "Delivery";
   if (under("/facebook/stats")) return "Statistics";
   if (under("/facebook/products/attributes")) return "Product attributes";
   if (under("/facebook/products/import")) return "Import products";

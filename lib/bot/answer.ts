@@ -28,15 +28,19 @@ export function correctedOutput(data: unknown, input: Pick<PromptInput, "voice">
  * pictures go out rather than a person being called (production, 2026-12-03:
  * «إيه» to «نبعثلك التصاور؟», and the model wrote nothing).
  */
-export function withPictureWord(data: unknown, french: boolean): unknown {
+export function withPictureWord(data: unknown, french: boolean, delivery = false): unknown {
   if (!data || typeof data !== "object" || Array.isArray(data)) return data;
   const output = data as Record<string, unknown>;
-  const pictures = Array.isArray(output.actions) && output.actions.some((action) => ["list_colours", "send_colours", "send_photos", "compare", "send_location"].includes((action as { type?: unknown } | null)?.type as string));
+  // The delivery lines only when a company is connected: else nothing would follow the word.
+  const sent = delivery ? [...ACTIONS_SENT, "delivery_price", "track_parcel"] : ACTIONS_SENT;
+  const pictures = Array.isArray(output.actions) && output.actions.some((action) => sent.includes((action as { type?: unknown } | null)?.type as string));
   if (output.handoff === true || !pictures || (typeof output.reply === "string" && output.reply.trim())) return data;
   return { ...output, reply: french ? PICTURE_WORD.fr : PICTURE_WORD.ar };
 }
 
-/** The short word of an empty reply next to an action: the shop's address goes out without it (lib/bot/branches.ts). */
+const ACTIONS_SENT = ["list_colours", "send_colours", "send_photos", "compare", "send_location"];
+
+/** The short word of an empty reply next to an action: the shop's address and the delivery lines go out without it (lib/bot/branches.ts, lib/delivery/bot.ts). */
 export const PICTURE_WORD = { ar: "تفضل.", fr: "Voilà." } as const;
 
 export interface BotAnswer {
@@ -222,7 +226,7 @@ export async function answerCustomer(
   const started = Date.now();
   try {
     const first = await generateChat(generate, options);
-    const data = withPictureWord(correctedOutput(first.data, input), calculator?.french ?? false);
+    const data = withPictureWord(correctedOutput(first.data, input), calculator?.french ?? false, Boolean(input.delivery));
     // Which of the post's models, before any price or total of one of them.
     const chose = calculator ? postChoice(data, calculator, sources) : null;
     if (chose) {

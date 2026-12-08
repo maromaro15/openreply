@@ -8,7 +8,7 @@ export const CLIENT_API_PATHS = ["/api/facebook/conversations", "/api/facebook/s
 export const CLIENT_PAGE_PATHS = ["/facebook/inbox", "/facebook/stats"];
 export const CLIENT_HOME = "/facebook/inbox";
 /** What a shop owner (MEMBER) opens: the client's pages, plus the shop's own (docs/plan-shop-page.md, phase 1-c). */
-export const SHOP_PAGE_PATHS = [...CLIENT_PAGE_PATHS, "/facebook/campaigns", "/facebook/products", "/facebook/knowledge", "/facebook/voice"];
+export const SHOP_PAGE_PATHS = [...CLIENT_PAGE_PATHS, "/facebook/campaigns", "/facebook/products", "/facebook/knowledge", "/facebook/voice", "/facebook/delivery"];
 
 function under(paths: string[], pathname: string): boolean {
   return paths.some((path) => pathname === path || pathname.startsWith(`${path}/`));

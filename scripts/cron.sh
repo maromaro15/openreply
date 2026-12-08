@@ -65,6 +65,8 @@ while true; do
     last_daily="$today"
     call refresh-tokens
     call snapshot-followers
+    # The delivery companies' rates and offices (lib/delivery/store.ts).
+    call delivery-refresh
   fi
 
   # Half a minute: short enough never to skip a slot, long enough to stay idle.

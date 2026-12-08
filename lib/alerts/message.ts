@@ -92,6 +92,10 @@ export interface ChangeAlertContent {
   changes: string[];
   /** Absolute link to the products screen. */
   link: string;
+  /** Another kind of news in the same shape (a delivery company that stopped answering): its title, its "who" label, its button. */
+  title?: string;
+  whoLabel?: string;
+  open?: string;
 }
 
 /** Lines of the list, and the length of each: 20 × 100 stays far under Telegram's limit, escaped or not. */
@@ -244,10 +248,10 @@ function changeView(content: ChangeAlertContent): AlertView {
   const more = content.changes.length - shown.length;
   if (more > 0) shown.push(`• +${more} ${COPY.changeMore}`);
   return {
-    title: COPY.changeTitle,
+    title: content.title ?? COPY.changeTitle,
     lines: [
       { key: "brand", label: COPY.brand, value: nameValue(content.brandName) },
-      { key: "customer", label: COPY.changeWho, value: nameValue(content.who) },
+      { key: "customer", label: content.whoLabel ?? COPY.changeWho, value: nameValue(content.who) },
     ],
     note: shown.join("\n"),
   };
@@ -402,17 +406,18 @@ export function buildChangeTelegramAlert(content: ChangeAlertContent): {
   button: { text: string; url: string } | null;
 } {
   const view = changeView(content);
-  const button = isButtonUrl(content.link) ? { text: COPY.changeOpen, url: content.link } : null;
+  const button = isButtonUrl(content.link) ? { text: content.open ?? COPY.changeOpen, url: content.link } : null;
   return { html: telegramHtml(view), button };
 }
 
 export function buildChangeEmailAlert(content: ChangeAlertContent): { subject: string; html: string; text: string } {
   const view = changeView(content);
-  const subject = emailSubject(COPY.changeTitle, valueOf(view, "brand"));
+  const subject = emailSubject(content.title ?? COPY.changeTitle, valueOf(view, "brand"));
+  const open = content.open ?? COPY.changeOpen;
   return {
     subject,
-    html: emailHtml(view, subject, content.link, COPY.changeOpen),
-    text: emailText(view, content.link, COPY.changeOpen),
+    html: emailHtml(view, subject, content.link, open),
+    text: emailText(view, content.link, open),
   };
 }
 

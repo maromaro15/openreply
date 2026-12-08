@@ -93,7 +93,7 @@ describe("what the alert says", () => {
 
 describe("what the shop owner sees", () => {
   it("opens the shop's pages and is sent away from the settings", () => {
-    for (const path of ["/facebook/inbox", "/facebook/products/p1", "/facebook/campaigns", "/facebook/knowledge", "/facebook/voice", "/facebook/stats"]) {
+    for (const path of ["/facebook/inbox", "/facebook/products/p1", "/facebook/campaigns", "/facebook/knowledge", "/facebook/voice", "/facebook/delivery", "/facebook/stats"]) {
       expect(isPageOffLimits("MEMBER", path)).toBe(false);
     }
     for (const path of ["/facebook/pages", "/facebook/alerts", "/settings", "/agency", "/dashboard", "/integrations"]) {
@@ -108,6 +108,7 @@ describe("what the shop owner sees", () => {
       "/facebook/stats",
       "/facebook/knowledge",
       "/facebook/voice",
+      "/facebook/delivery",
     ]);
   });
 

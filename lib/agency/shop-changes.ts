@@ -18,7 +18,7 @@ import type { WorkspaceContext } from "@/lib/workspace-access";
 /** Changes made within this long of the first one go out together. */
 export const CHANGE_WINDOW_SECONDS = 120;
 
-const NOT_CHANGES = [/^\/api\/facebook\/conversations(\/|$)/, /^\/api\/bot\/test$/, /^\/api\/catalog\/import\/preview$/];
+const NOT_CHANGES = [/^\/api\/facebook\/conversations(\/|$)/, /^\/api\/bot\/test$/, /^\/api\/catalog\/import\/preview$/, /^\/api\/delivery\/[^/]+\/(?:test|refresh)$/];
 
 const named = (name: string | null | undefined) => (name ? ` «${name}»` : "");
 
@@ -65,6 +65,8 @@ export async function describeChange(workspaceId: string, method: string, pathna
   if (parts[0] === "bot" && parts[1] === "settings") return "بدّل إعدادات البوت ومعلومات المحل";
   if (parts[0] === "bot" && parts[1] === "answers") return "بدّل الأجوبة المحفوظة";
   if (parts[0] === "bot" || parts[0] === "knowledge") return "بدّل قاعدة المعرفة";
+  // Never the keys themselves: which change only.
+  if (parts[0] === "delivery") return !parts[1] ? "بدّل مفاتيح شركة التوصيل" : method === "DELETE" ? "نحّى شركة توصيل" : "بدّل شركة التوصيل الأساسية";
   return `بدّل حاجة في اللوحة (${parts.slice(0, 2).join("/")})`;
 }
 

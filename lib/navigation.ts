@@ -30,6 +30,7 @@ export const moduleNavSections: {
       { label: "Statistics", href: "/facebook/stats" },
       { label: "Knowledge base", href: "/facebook/knowledge" },
       { label: "Brand voice", href: "/facebook/voice" },
+      { label: "Delivery", href: "/facebook/delivery" },
       { label: "Alerts", href: "/facebook/alerts" },
       { label: "Pages", href: "/facebook/pages" },
     ],
