@@ -1,4 +1,5 @@
 import { getMetaGraphApiVersion, requireEnv } from "@/lib/env";
+import { bidiSafe } from "@/lib/bidi";
 
 /**
  * A Meta access token and the setup that issued it. A bare string is an
@@ -206,7 +207,7 @@ export async function sendPrivateReply(
       },
       body: JSON.stringify({
         recipient: { comment_id: commentId },
-        message: { text: message },
+        message: { text: bidiSafe(message) },
       }),
     }
   );
@@ -245,7 +246,7 @@ export async function sendPrivateReplyWithButton(
             payload: {
               template_type: "button",
               // Button template text is capped at 640 chars by Meta.
-              text: text.slice(0, 640),
+              text: bidiSafe(text).slice(0, 640),
               buttons: [
                 { type: "postback", title: buttonTitle.slice(0, 20), payload },
               ],
@@ -288,7 +289,7 @@ export async function sendDirectMessageWithButton(
             type: "template",
             payload: {
               template_type: "button",
-              text: text.slice(0, 640),
+              text: bidiSafe(text).slice(0, 640),
               buttons: [
                 { type: "postback", title: buttonTitle.slice(0, 20), payload },
               ],
@@ -407,7 +408,7 @@ export async function sendPrivateReplyWithLinkButton(
             type: "template",
             payload: {
               template_type: "button",
-              text: text.slice(0, 640),
+              text: bidiSafe(text).slice(0, 640),
               buttons: toWebUrlButtons(buttons),
             },
           },
@@ -440,7 +441,7 @@ export async function sendDirectMessage(
       },
       body: JSON.stringify({
         recipient: { id: userId },
-        message: { text: message },
+        message: { text: bidiSafe(message) },
       }),
     }
   );
@@ -475,7 +476,7 @@ export async function sendDirectMessageWithLinkButton(
             type: "template",
             payload: {
               template_type: "button",
-              text: text.slice(0, 640),
+              text: bidiSafe(text).slice(0, 640),
               buttons: toWebUrlButtons(buttons),
             },
           },
@@ -501,7 +502,7 @@ export async function sendCommentReply(
         "Content-Type": "application/json",
         Authorization: `Bearer ${accessToken}`,
       },
-      body: JSON.stringify({ message }),
+      body: JSON.stringify({ message: bidiSafe(message) }),
     }
   );
 
