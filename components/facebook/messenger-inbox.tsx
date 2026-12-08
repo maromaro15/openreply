@@ -978,7 +978,7 @@ export default function MessengerInbox({
                         <div key={line.field} className="contents">
                           <dt className="text-muted">{t(ORDER_LINE_LABELS[line.field])}</dt>
                           <dd className="min-w-0 break-words text-foreground" dir="auto">
-                            {line.value}
+                            {bidiSafe(line.value)}
                           </dd>
                         </div>
                       ))}

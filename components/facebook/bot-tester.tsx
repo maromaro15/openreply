@@ -71,7 +71,7 @@ function CustomerNote({ turn }: { turn: Extract<Turn, { from: "bot" }> }) {
       {turn.orderLines.length > 0 && (
         <p dir="auto">
           {t("Order so far:")}{" "}
-          {turn.orderLines.map((line) => `${t(ORDER_LINE_LABELS[line.field])}: ${line.value}`).join(" · ")}
+          {bidiSafe(turn.orderLines.map((line) => `${t(ORDER_LINE_LABELS[line.field])}: ${line.value}`).join(" · "))}
         </p>
       )}
     </div>

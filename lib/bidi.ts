@@ -52,9 +52,14 @@ function markRuns(line: string): string {
   return out + mark(line.slice(last));
 }
 
-/** One line: its numbers marked, and an RLM first when it is Arabic but would start left to right. */
+/**
+ * One line: its numbers marked, and an RLM first when it is Arabic but would
+ * start left to right. A line in Latin letters only is left as it is; a line
+ * with no letter at all (a phone number sent alone) is marked too, since an
+ * Arabic screen would show it right to left.
+ */
 function bidiLine(line: string): string {
-  if (!ARABIC_LETTER.test(line)) return line;
+  if (!ARABIC_LETTER.test(line) && /\p{L}/u.test(line)) return line;
   const marked = markRuns(line);
   const arabic = (marked.match(/\p{Script=Arabic}/gu) ?? []).length;
   const latin = (marked.match(/\p{Script=Latin}/gu) ?? []).length;
@@ -65,7 +70,7 @@ function bidiLine(line: string): string {
 
 /** The text as it should be shown or sent: every number and code left to right in its Arabic lines. */
 export function bidiSafe(text: string): string {
-  if (!text || !ARABIC_LETTER.test(text)) return text;
+  if (!text) return text;
   return text.split("\n").map(bidiLine).join("\n");
 }
 

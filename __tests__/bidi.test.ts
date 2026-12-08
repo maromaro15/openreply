@@ -32,6 +32,12 @@ describe("numbers and codes inside Arabic text", () => {
     expect(bidiSafe("")).toBe("");
   });
 
+  it("marks a number sent alone, which an Arabic screen would flip", () => {
+    expect(bidiSafe("0550 12 34 56")).toBe(`${LRM}0550 12 34 56`);
+    expect(bidiSafe("+213 550 12 34 56")).toBe(`${LRM}+213 550 12 34 56`);
+    expect(bidiSafe("1500")).toBe("1500");
+  });
+
   it("keeps an Arabic line right to left when it starts with a number or a code", () => {
     expect(bidiSafe("0550 12 34 56 هذا رقم المحل")).toBe(`${RLM}${LRM}0550 12 34 56 هذا رقم المحل`);
     expect(bidiSafe("ND-05 متوفر في المحل")).toBe(`${RLM}ND-05 متوفر في المحل`);
