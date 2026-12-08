@@ -13,7 +13,12 @@
  * the look-alikes are read from the brand's product cards, and every check is
  * made against them.
  *
- *   npx tsx scripts/bot-evals.ts <workspace id> [runs=3]
+ * And "where are you?" (the owner, 2026-12-08), with `location`: questions in
+ * Darija, French and English get the branch's address, map and video, in
+ * that order, never a person; not sent again unless asked again. The branch is
+ * read from the brand's knowledge base.
+ *
+ *   npx tsx scripts/bot-evals.ts <workspace id> [runs=3] [pictures|location]
  *
  * Local only (BASE, http://localhost:3917 by default): it signs in as the
  * brand's owner with a session of its own, deleted at the end.
@@ -27,11 +32,13 @@ import { colourLabel, type ActionProduct } from "../lib/bot/actions";
 const BASE = (process.env.BASE ?? "http://localhost:3917").replace(/\/$/, "");
 const workspaceId = process.argv[2];
 const runs = Number(process.argv[3] ?? 3);
+const mode = process.argv[4] ?? "pictures";
 
 type Line = { from: "customer" | "page"; text: string };
 type Turn = {
   decision: { kind: "reply" | "handoff"; text?: string; category?: string };
   handoffMessage: string;
+  location: string[] | null;
   pictures: {
     sets: { type: "colours" | "compare" | "photos"; cards: { title: string; kind: string | null }[]; intro?: string; history?: string[] }[];
     question: string | null;
@@ -52,6 +59,7 @@ async function chat(token: string) {
     history.push({ from: "customer", text: message });
     if (turn.decision.kind === "reply") {
       history.push({ from: "page", text: turn.decision.text ?? "" });
+      for (const text of turn.location ?? []) history.push({ from: "page", text });
       for (const set of turn.pictures?.sets ?? []) for (const text of set.history ?? []) history.push({ from: "page", text });
       if (turn.pictures?.question) history.push({ from: "page", text: turn.pictures.question });
     }
@@ -100,6 +108,10 @@ async function main() {
   };
 
   try {
+    if (mode === "location") {
+      await locationEvals(token, check);
+      return;
+    }
     const products = await loadActionProducts(workspaceId);
     const { product, colour, photos } = pick(products);
     const pictured = product.variants.filter((variant) => variant.imagePath).map(colourTitle);
@@ -143,9 +155,12 @@ async function main() {
       }
     }
   } finally {
+    report(results);
     await prisma.session.delete({ where: { sessionToken: token } }).catch(() => undefined);
   }
+}
 
+function report(results: Record<string, { pass: number; fail: string[] }>) {
   let failed = 0;
   for (const [name, result] of Object.entries(results)) {
     console.log(`${result.fail.length ? "✗" : "✓"} ${name}: ${result.pass}/${result.pass + result.fail.length}`);
@@ -153,6 +168,35 @@ async function main() {
     failed += result.fail.length;
   }
   process.exitCode = failed ? 1 : 0;
+}
+
+/** "Where are you?" in three languages: the address, then its map, then its video, never a person; once. */
+async function locationEvals(token: string, check: (name: string, ok: boolean, why: string) => void) {
+  const branch = await prisma.knowledgeEntry.findFirst({ where: { workspaceId, kind: "BRANCH", isActive: true } });
+  if (!branch) throw new Error("no branch in the knowledge base");
+  if ((await prisma.knowledgeEntry.count({ where: { workspaceId, kind: "BRANCH", isActive: true } })) > 1) throw new Error("one branch only");
+  const questions = ["السلام، وين راكم؟", "كيفاش نوصل ليكم؟", "win rakom khoya", "Bonjour, vous êtes où ?", "c'est quoi votre adresse ?", "Where are you located?"];
+  const order = (lines: string[]) => [branch.content, branch.mapsUrl, branch.videoUrl].filter(Boolean).map((part) => lines.findIndex((line) => line.includes(part!)));
+
+  for (let run = 1; run <= runs; run++) {
+    for (const question of questions) {
+      const say = await chat(token);
+      const turn = await say(question);
+      const lines = turn.decision.kind === "reply" ? [turn.decision.text ?? "", ...(turn.location ?? [])] : [];
+      const at = order(lines);
+      check(`location «${question}»`, turn.decision.kind === "reply" && at.every((index, i) => index >= 0 && (i === 0 || index > at[i - 1])),
+        `${turn.decision.kind} ${turn.decision.category ?? ""}: ${said(turn).slice(0, 80)} | ${lines.length} lines`);
+    }
+    // Once: thanked afterwards, nothing sent again; asked again, sent again.
+    const say = await chat(token);
+    await say("وين راكم؟");
+    const thanks = await say("يعطيك الصحة خويا");
+    check("location not sent twice", thanks.decision.kind === "reply" && !thanks.location && !said(thanks).includes(branch.content),
+      `${thanks.decision.kind}: ${said(thanks).slice(0, 80)}`);
+    const again = await say("عاودلي العنوان؟");
+    check("location sent again when asked again", again.decision.kind === "reply" && [said(again), ...(again.location ?? [])].some((line) => line.includes(branch.content)),
+      `${again.decision.kind}: ${said(again).slice(0, 80)}`);
+  }
 }
 
 main()
